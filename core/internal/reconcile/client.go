@@ -9,10 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -46,41 +48,73 @@ func (c *AdminClient) key() (string, error) {
 	return k, nil
 }
 
-// get fetches one page of path with q and decodes it into out. Errors carry
-// the status only: an Admin API error body is never echoed.
+// retryable is an Admin API status worth another try: rate limited, a server
+// error, or overloaded (529).
+func retryable(status int) bool { return status == 429 || status == 529 || status >= 500 }
+
+// get fetches one page of path with q and decodes it into out, retrying a
+// 429, 5xx or 529 with the same backoff as Core's 503 (1 s doubling, or a
+// longer retry-after, five retries). Errors carry the status only: an Admin
+// API error body is never echoed.
 func (c *AdminClient) get(ctx context.Context, path string, q url.Values, out any) error {
+	backoff := firstBackoff
+	for attempt := 0; ; attempt++ {
+		status, ra, err := c.getOnce(ctx, path, q, out)
+		if err != nil {
+			return err
+		}
+		if status == http.StatusOK {
+			return nil
+		}
+		if !retryable(status) || attempt >= retries {
+			return fmt.Errorf("GET %s: HTTP %d", path, status)
+		}
+		wait := max(backoff, ra)
+		slog.Warn("reconcile: Admin API asked for a retry", "path", path, "status", status, "wait", wait.String())
+		if err := sleep(ctx, wait); err != nil {
+			return err
+		}
+		backoff *= 2
+	}
+}
+
+// getOnce is one request. Redirects are never followed (Go would forward
+// x-api-key); a non-200 status is returned with its retry-after, not an error.
+func (c *AdminClient) getOnce(ctx context.Context, path string, q url.Values, out any) (int, time.Duration, error) {
 	key, err := c.key()
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
 	u := strings.TrimRight(c.BaseURL, "/") + path + "?" + q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return errors.New("bad admin API URL")
+		return 0, 0, errors.New("bad admin API URL")
 	}
 	req.Header.Set("x-api-key", key)
 	req.Header.Set("anthropic-version", anthropicVersion)
 	req.Header.Set("User-Agent", "luma-usage-reconcile")
-	hc := c.HTTP
-	if hc == nil {
-		hc = http.DefaultClient
+	hc := http.DefaultClient
+	if c.HTTP != nil {
+		hc = c.HTTP
 	}
-	resp, err := hc.Do(req)
+	noRedirect := *hc // a copy: the caller's client is left alone
+	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := noRedirect.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return 0, 0, ctx.Err()
 		}
-		return fmt.Errorf("GET %s failed: transport error", path) // url.Error text is dropped on purpose
+		return 0, 0, fmt.Errorf("GET %s failed: transport error", path) // url.Error text is dropped on purpose
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-		return fmt.Errorf("GET %s: %s", path, resp.Status)
+		return resp.StatusCode, parseRetryAfter(resp.Header.Get("Retry-After")), nil
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(out); err != nil {
-		return fmt.Errorf("GET %s: unreadable response", path)
+		return 0, 0, fmt.Errorf("GET %s: unreadable response", path)
 	}
-	return nil
+	return http.StatusOK, 0, nil
 }
 
 // WorkspaceIDs maps each of names to its workspace id. A name Anthropic does
@@ -185,8 +219,14 @@ func (c *AdminClient) DailyCost(ctx context.Context, day time.Time, ids map[stri
 					return nil, fmt.Errorf("cost report: unexpected currency %q", r.Currency)
 				}
 				v, err := strconv.ParseFloat(r.Amount, 64)
-				if err != nil || v < 0 {
+				if err != nil {
 					return nil, errors.New("cost report: unreadable amount")
+				}
+				if math.IsNaN(v) || math.IsInf(v, 0) {
+					return nil, errors.New("cost report: amount is NaN or infinite")
+				}
+				if v < 0 {
+					return nil, errors.New("cost report: negative amount")
 				}
 				cents[name] += v
 			}
