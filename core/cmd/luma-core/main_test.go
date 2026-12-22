@@ -129,13 +129,6 @@ func TestUnknownSubcommandPrintsUsage(t *testing.T) {
 	}
 }
 
-func TestServeIsAStub(t *testing.T) {
-	code, out, errOut := runCmd(noEnv, "serve")
-	if code != 1 || out != "" || errOut != "serve: not wired yet (Task 15)\n" {
-		t.Fatalf("serve: exit %d, stdout %q, stderr %q", code, out, errOut)
-	}
-}
-
 func TestMaintenanceCommands(t *testing.T) {
 	f := &fleet{running: []string{"ses_A"}, hosts: 2}
 	env := admin(t, f)

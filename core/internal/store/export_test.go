@@ -14,6 +14,10 @@ import (
 // transaction, after the insert. Tests only.
 func (s *Store) SetAppendHook(f func(ctx context.Context, tx pgx.Tx)) { s.appendHook = f }
 
+// SetPruneHook installs a function that PruneDeltaEvents runs after each of
+// its transactions, with the rows that transaction deleted. Tests only.
+func (s *Store) SetPruneHook(f func(deleted int64)) { s.pruneHook = f }
+
 // SetBindHook installs a function that BindAttachments runs inside its
 // transaction, after its checks and before the update. Tests only.
 func (s *Store) SetBindHook(f func(ctx context.Context, tx pgx.Tx)) { s.bindHook = f }

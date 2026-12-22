@@ -1646,7 +1646,7 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
     - internal `:8081` (C10 routes, each behind `internalauth`);
     - admin `127.0.0.1:8082`, via `maintenance.ListenAdmin`;
     - metrics `:9090` (Task 7's registry);
-    - `/healthz`, and `/readyz` (DB ping + catalog loaded + registry loaded).
+    - `/healthz`, and `/readyz` (DB ping + catalog loaded), on the metrics listener. A registry that does not load is a startup error, not a readiness one: `NewBFF` needs one.
 
     On start it runs `Migrate`, `GrantConductor`, `SweepOnStart`, `ledger.InitGauges` and `reconcile.InitGauges` (S7). It builds one `agents.Live` (with `Live.Watch` on `LUMA_CONFIG_DIR`) and runs `auth.WatchRegistry(ctx, path, bff.SetRegistry)` (S11), and passes the real `*ledger.Ledger` to `NewService` (S3). Also `luma-core config-check` (loads and validates config, exits 0).
   - `config.Load(env func(string) string) (Config, error)` for C6. **Empty or missing secrets are errors**; so are a signing key under 32 bytes (decoded with standard base64, measured after decoding), a non-loopback admin listener and an unknown time zone.
@@ -2411,7 +2411,7 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
 
   | Component | Objects | Notes |
   |---|---|---|
-  | core | Deployment (1 replica, `Recreate`), Services `luma-core` (8080) and `luma-core-internal` (8081 + 9090) | Mounts: config ConfigMap at `/etc/luma/config`, registry Secret at `/etc/luma/registry`, and a projected API token plus CA at `/var/run/secrets/luma/kube/`. **No checksum on the registry Secret.** |
+  | core | Deployment (1 replica, `Recreate`), Services `luma-core` (8080) and `luma-core-internal` (8081 + 9090) | Mounts: config ConfigMap at `/etc/luma/config`, registry Secret at `/etc/luma/registry`, and a projected API token plus CA at `/var/run/secrets/luma/kube/`. **No checksum on the registry Secret.** Probes on the metrics port, where Task 15 serves them: liveness `GET :9090/healthz`, readiness `GET :9090/readyz` (database and catalog; Core does not start without a registry). |
   | conductor | Deployment (1 replica, **`Recreate`**), Service `luma-conductor` (9091 metrics only) | `emptyDir: {medium: Memory, sizeLimit: 512Mi}` at `/var/lib/luma`; container env `TMPDIR=/var/lib/luma/tmp` (the process's own, so the SDK's `claude-resume-*` dirs land in the emptyDir; S34) and `LUMA_CLI_PATH=/opt/claude-cli/claude` (the native binary of Task 25's last layer; S35); a projected token (audience `luma-core-internal`, 600 s) at `/var/run/secrets/luma/core/token`; `terminationGracePeriodSeconds: 30` |
   | identity | the six ServiceAccounts (C8), ClusterRoleBinding `luma-core-tokenreview` → `system:auth-delegator` | every pod `automountServiceAccountToken: false` |
   | shared | PriorityClass `luma-batch` (−5, `preemptionPolicy: Never`, when `create`) | serving pods get no `priorityClassName` (P25) |

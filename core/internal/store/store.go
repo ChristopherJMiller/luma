@@ -96,6 +96,9 @@ type Store struct {
 	// bindHook, set only by tests (export_test.go), runs inside
 	// BindAttachments' transaction after its checks, before the update.
 	bindHook func(ctx context.Context, tx pgx.Tx)
+	// pruneHook, set only by tests (export_test.go), runs after each of
+	// PruneDeltaEvents' transactions with the rows it deleted.
+	pruneHook func(deleted int64)
 }
 
 // Open connects a pool. It does not migrate; call Migrate.
@@ -117,6 +120,9 @@ func Open(ctx context.Context, cfg PGConfig) (*Store, error) {
 
 // Close closes the pool.
 func (s *Store) Close() { s.pool.Close() }
+
+// Ping checks that the database answers (/readyz).
+func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 
 // Config returns the connection config the store was opened with.
 func (s *Store) Config() PGConfig { return s.cfg }

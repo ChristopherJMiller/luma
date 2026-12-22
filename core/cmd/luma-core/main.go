@@ -1,4 +1,5 @@
-// Command luma-core is Core. `serve` runs the server (Task 15 wires it);
+// Command luma-core is Core. `serve` runs the server (serve.go);
+// `config-check` loads and validates its environment (C6);
 // `maintenance on|off|status` switches maintenance mode through the loopback
 // admin API, run inside the pod with `kubectl exec` (S12). The hidden
 // `pdf-pages` is Core's PDF page counter, which Core starts as a child of
@@ -17,6 +18,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	_ "time/tzdata" // LUMA_TIMEZONE loads in an image with no zoneinfo
 
 	"github.com/ChristopherJMiller/luma/core/internal/attachments"
 	"github.com/ChristopherJMiller/luma/core/internal/maintenance"
@@ -26,12 +28,13 @@ const usage = `usage: luma-core <command>
 
 commands:
   serve                 run Core
+  config-check          load and validate Core's environment (C6), then exit
   maintenance on [--reason TEXT] [--drain-timeout=120s]
                         refuse new turns, drain the running ones, close every CLI
   maintenance off       accept turns again; CLIs reopen lazily
   maintenance status    print enabled=<bool> running_turns=<n> open_hosts=<n>
   usage-reconcile [--day YYYY-MM-DD]
-                        post Anthropic's daily cost per workspace to Core (default: yesterday, UTC)
+                        post Anthropic's daily cost per gateway key to Core (default: two days back, UTC)
 `
 
 const defaultAdminListen = "127.0.0.1:8082"
@@ -52,8 +55,17 @@ func run(ctx context.Context, args []string, env func(string) string, stdout, st
 	}
 	switch args[0] {
 	case "serve":
-		fmt.Fprintln(stderr, "serve: not wired yet (Task 15)")
-		return 1
+		if len(args) > 1 {
+			fmt.Fprintf(stderr, "%sluma-core: serve takes no arguments\n", usage)
+			return 2
+		}
+		return runServe(ctx, env, stderr)
+	case "config-check":
+		if len(args) > 1 {
+			fmt.Fprintf(stderr, "%sluma-core: config-check takes no arguments\n", usage)
+			return 2
+		}
+		return runConfigCheck(env, stdout, stderr)
 	case "maintenance":
 		err := runMaintenance(ctx, args[1:], env, stdout)
 		switch {
