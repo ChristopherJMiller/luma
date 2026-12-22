@@ -1725,6 +1725,9 @@ func TestMaintenanceOverTheLink(t *testing.T) {
 	if st := <-done; !st.Enabled || st.RunningTurns != 0 || st.OpenHosts != 0 {
 		t.Fatalf("status = %#v", st)
 	}
+	// The link drops the host at its host.state, so On can return before the
+	// session actor has failed the turn; the error event follows.
+	eventually(t, "the drained turn fails", s.turnEnded(ses.ID))
 	if got := s.errorCodes(ses.ID); !reflect.DeepEqual(got, []protocol.ErrorCode{protocol.CodeMaintenance}) {
 		t.Fatalf("error events = %v, want [maintenance]", got)
 	}
@@ -1813,6 +1816,7 @@ func TestMaintenanceWaitsForASendThatPassedTheGate(t *testing.T) {
 	if st := <-done; !st.Enabled || st.OpenHosts != 0 || st.RunningTurns != 0 {
 		t.Fatalf("status = %#v", st)
 	}
+	eventually(t, "the drained turn fails", s.turnEnded(ses.ID)) // as above
 	if got := s.errorCodes(ses.ID); !reflect.DeepEqual(got, []protocol.ErrorCode{protocol.CodeMaintenance}) {
 		t.Fatalf("error events = %v, want [maintenance]", got)
 	}
