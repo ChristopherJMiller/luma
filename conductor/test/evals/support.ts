@@ -7,8 +7,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { EvalSpec } from '@luma/protocol'
 import { afterEach } from 'vitest'
+import { GatewayApi } from '../../src/evals/api'
 import { EvalHarness } from '../../src/evals/harness'
 import { Recorder } from '../../src/evals/recorder'
+import type { SuiteContext } from '../../src/evals/replay'
 import type { SiteConfig } from '../../src/site'
 import { lumaFast } from '../fixtures'
 import { cliPath, Fake, type Step } from '../int/support'
@@ -123,3 +125,8 @@ export async function evalRig(scripts: Record<string, Step[]>): Promise<EvalRig>
 
 /** Every spec fetch answered with the fixture agent. */
 export const fixtureSpecs = async () => lumaSpec()
+
+/** A suite's context over a rig: the fixture spec, and the runner's API through the recorder. */
+export function suiteCtx(rig: EvalRig): SuiteContext {
+  return { harness: rig.harness, specs: fixtureSpecs, api: new GatewayApi(rig.recorder, rig.harness.site.gatewayToken) }
+}

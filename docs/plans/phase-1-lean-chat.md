@@ -2321,6 +2321,38 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
   - **Reported failures** name the check and its numbers, never the reply's text.
   - **`CoreClient.postRun`** needs exactly 201.
   - **`buildRun`** rounds costs to 1e-6. `exitCode` is non-zero on any failure, or when there are no results.
+- **Decided while building 27b (the plan was silent):**
+  - **The runner's own requests** (cache probes, `count_tokens`, replays) go through the recorder too, so the log shows them in order with the CLIs'.
+    - A request built from a captured one keeps its headers (betas, version, auth) and adds `thinking-binding-controls-2026-08-01` when it is missing.
+    - It drops `x-claude-code-request-class`, because a replay is not a CLI main request: it must count toward neither the main-class SLO nor the gateway's main-class 400 alert.
+  - **Which bodies are checked:** main-class bodies the gateway answered 200 that carry an earlier assistant turn. A first request cannot carry thinking.
+  - **Order of passes:**
+    1. Every body must carry ≥ 1 signed thinking block (a `thinking` block with a signature, or `redacted_thinking` with data).
+    2. Each body goes to `count_tokens`.
+    3. Only then are the replays sent.
+
+    A failing step skips the later, paid ones.
+  - **What is sent:**
+    - `count_tokens` gets `model`, `messages`, `thinking` (with error-mode `block_binding`), and `system`, `tools`, `tool_choice` and `context_management` when present. The CLI's bodies also carry `metadata`, `max_tokens`, `output_config` and `stream`.
+    - A replay is the whole body with `tool_choice: none`, `max_tokens: 16` and `stream: false`.
+    - A missing `input_transformations` fails as "beta not applied".
+  - **Replay conversations:** three synthetic reasoning turns.
+    - `resumed` evicts after two turns and resumes from the store for the third.
+    - `forked` runs two turns, then forks at the first reply and answers the second prompt again as a branch (the fork's body holds one assistant turn).
+    - The last body of each conversation is replayed.
+  - **`cache.identical`:** two raw requests on the tier's model, with a run-unique, cacheable system prompt of about 6000 tokens and `max_tokens: 1`.
+  - **`cache.cross_conversation`:** "tools + system" is `count_tokens` with them, less `count_tokens` without, both on a one-word message.
+  - **`ttl.one_hour`:** a fresh 1h session with a run-unique turn. Every breakpoint of its first request must ask for `1h`, and the response must show `ephemeral_1h_input_tokens > 0`.
+  - **`compaction.forced`:** four warm-up turns, then a paste of `COMPACTION_TRIGGER_TOKENS × 5` characters, scaled by the tier's window and pct.
+    - Spike S14 found that the next message's own size counts toward the trigger, so the paste turn itself compacts.
+    - The paste stays in context and may compact the next turn again. So follow-up turns run, up to three, until one sends no compaction.
+    - Every compaction needs exactly one binding 400, and that 400 must be its first main request.
+    - The replays are the first successful main request after the last compaction, and the first thinking-carrying main request of a later turn.
+  - **Cost:** the runner's raw requests report no cost, since there is no price table in the conductor. Only the CLIs' `turn_result` costs are summed. The usage reconcile still sees every token.
+  - **Offline, the fake stands in:**
+    - its scripted usage plays the cache and the trigger;
+    - its `count_tokens` runs the binding check;
+    - it ignores `block_binding`, so the live gate is the first run of error mode and of these exact bodies at the API.
 
 ### Stage 1C gate
 
