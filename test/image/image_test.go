@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -92,7 +93,7 @@ func coreEnv(override map[string]string) []string {
 		"LUMA_OIDC_ISSUER":         "https://auth.example.test/dex",
 		"LUMA_OIDC_CLIENT_ID":      "luma-core",
 		"LUMA_OIDC_CLIENT_SECRET":  "synthetic-client-secret",
-		"LUMA_SESSION_SIGNING_KEY": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+		"LUMA_SESSION_SIGNING_KEY": base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")),
 		"LUMA_INTERNAL_PRINCIPALS": "conductor=system:serviceaccount:luma:luma-conductor,evals=system:serviceaccount:luma:luma-evals,reconcile=system:serviceaccount:luma:luma-usage-reconcile",
 		"PGHOST":                   "luma-pg-rw",
 		"PGPORT":                   "5432",
