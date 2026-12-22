@@ -20,7 +20,8 @@ export interface HookBranches {
 
 const TAKEN: HookBranches = { contextDelivery: CONTEXT_DELIVERY, modelSwitchSignal: MODEL_SWITCH_SIGNAL }
 
-const FETCH_DENIED = "Luma can't open that address."
+/** The guard's denial, as the model reads it in the tool result. */
+export const FETCH_DENIED = "Luma can't open that address."
 const SUBAGENT_DENIED = 'Only the deep-think helper is available.'
 const SUBAGENT = 'deep-think'
 

@@ -1,7 +1,6 @@
-import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
 import pg from 'pg'
 import type { Logger } from 'pino'
 import { ConversationHost } from './host'
@@ -13,22 +12,12 @@ import { pgConfigFromEnv } from './pgconfig'
 import { HostPool } from './pool'
 import { PgSessionStore } from './sessionstore/pg'
 import { loadSite } from './site'
+import { prepareTmpDir } from './tmpdir'
 
 const METRICS_PORT = 9091
 const RSS_EVERY_MS = 15_000
 
-/**
- * S34: TMPDIR (mode 0700) with no claude-resume-* dir left in it. A container
- * restart keeps the emptyDir, so a killed process's store-resume copies,
- * each a transcript, would otherwise stay.
- */
-export function prepareTmpDir(dir: string): void {
-  mkdirSync(dir, { recursive: true, mode: 0o700 })
-  chmodSync(dir, 0o700)
-  for (const d of readdirSync(dir)) {
-    if (d.startsWith('claude-resume-')) rmSync(join(dir, d), { recursive: true, force: true })
-  }
-}
+export { prepareTmpDir }
 
 /** Resident memory of this process's CLI children (VmRSS, summed), in bytes. */
 export function cliRssBytes(cliPath: string, parent = process.pid): number {

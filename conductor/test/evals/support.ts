@@ -76,6 +76,11 @@ afterEach(async () => {
   cleanups = []
 })
 
+/** Runs after the test, before the earlier cleanups. */
+export function onCleanup(c: () => Promise<void> | void): void {
+  cleanups.push(c)
+}
+
 /** A temp dir removed after the test. */
 export function tempDir(name: string): string {
   const d = mkdtempSync(join(BASE_TMP, `luma-evals-${name}-`))
@@ -104,7 +109,7 @@ export interface EvalRig {
 }
 
 /** The fake as the gateway, the recorder in front of it, and a started harness; all stopped after the test. */
-export async function evalRig(scripts: Record<string, Step[]>): Promise<EvalRig> {
+export async function evalRig(scripts: Record<string, Step[]>, egress: Partial<Pick<SiteConfig, 'httpsProxy' | 'extraCaCerts'>> = {}): Promise<EvalRig> {
   const dir = tempDir('rig')
   const fake = await Fake.start(join(dir, 'fake'), scripts)
   cleanups.push(() => fake.stop())
@@ -112,7 +117,7 @@ export async function evalRig(scripts: Record<string, Step[]>): Promise<EvalRig>
   await recorder.start()
   cleanups.push(() => recorder.stop())
   const dataDir = join(dir, 'data')
-  const site = evalSite(fake.baseUrl, dataDir)
+  const site = { ...evalSite(fake.baseUrl, dataDir), ...egress }
   mkdirSync(site.tmpDir, { recursive: true })
   // S34: a store resume copies the transcript into the process's tmpdir.
   process.env.TMPDIR = site.tmpDir

@@ -2353,6 +2353,38 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
     - its scripted usage plays the cache and the trigger;
     - its `count_tokens` runs the binding check;
     - it ignores `block_binding`, so the live gate is the first run of error mode and of these exact bodies at the API.
+- **Decided while building 27c (the plan was silent):**
+  - **The recorder plays the model in the guard suite.** It answers every request itself (`by: 'script'`), so nothing reaches the gateway.
+    - A turn's first request gets one WebFetch per target, all in one reply. Tool results get "Done.", which ends the turn.
+    - A request that is not main-class gets "ok" and fails the case. An extraction request (class `auxiliary`, Spike S12) would show up there.
+  - **A denial is the guard's text, not just any tool error.**
+    - CLI 2.1.303 hands the hook's reason to the model as `PreToolUse:WebFetch hook error: Luma can't open that address.`, with `is_error: true`.
+    - The check needs both. A missing tool, the tool-call limit or a failed fetch does not pass as a denial.
+  - **Targets:** the six fixed ones, then each `webfetch_deny_domains` apex once, as `https://<apex>/`. Apexes are lower-cased, with one trailing dot dropped.
+  - **Results:** `guard.webfetch`, plus `guard.redirect_probe` when `--redirect-probe` is given. Both run in one session: the targets' turn, then the probe's.
+  - **The redirect probe:**
+    - The probe URL must pass the guard itself. Otherwise the case fails at once, naming the reason, and no turn runs.
+    - The CLI runs the domain check, then fetches the probe, both through `HTTPS_PROXY`.
+    - CLI 2.1.303 does not follow a redirect to another host. It returns a notice whose indented `Redirect URL (from the server's Location header — …): <url>` line names the target.
+    - The script then fetches that target, and the guard must deny it. Task 28b's "record which" is therefore the guard, as long as the pinned CLI keeps this behaviour.
+    - The target is server-supplied, so failures name its host only.
+    - A probe that serves a page fails ("did not redirect"), and its extraction request is caught.
+  - **Offline:** `test/evals/egress.ts` is a CONNECT proxy and a TLS origin with a throwaway openssl CA, after Spike S12's.
+    - It answers the domain check and the probe.
+    - The CLI trusts the CA through `NODE_EXTRA_CA_CERTS` (`LUMA_EXTRA_CA_CERTS`).
+    - The CONNECT log shows `api.anthropic.com:443` and the probe host, and never the target.
+  - **`main.ts`:**
+    - **Exit codes:** 2 for bad arguments or config, and nothing is reported. 1 for any failed result, or a report Core refused. 0 otherwise.
+    - **Flags** take their value as the next argument. `--gateway` and `--redirect-probe` must be http(s) URLs. `--gateway` replaces `LUMA_GATEWAY_URL` before C6 is read, so `NO_PROXY` follows it.
+    - **Golden tasks load first.** A load error becomes one failed result, `golden.load`, reported before anything is spent. So does having no task of the tier the suite needs (gate: fast, weekly: smart). A missing dir counts as empty.
+    - **Specs:** one fetch per agent and tier for the whole run. A fetch that failed after `CoreClient`'s retries is not tried again by later cases.
+    - **Cases run one at a time.** A case that throws becomes a failed result, and the next case still runs.
+    - **Logs:** each case logs `case`, `passed`, `cost_usd` and `ms`. Failure text goes only to Core.
+    - **Signals:** SIGTERM and SIGINT exit 143. As PID 1, node has no default action for them.
+    - **`prepareTmpDir`** moved to `src/tmpdir.ts`, shared by the conductor and the evals.
+  - **For Task 25:** the conductor has no `build` script yet.
+    - The image runs `dist/evals/main.js` with `package.json` two levels up (`/app/package.json`). The runner reads the SDK and CLI versions from it.
+    - 19c's note on `src/errors.ts`'s fixture path applies to the evals too.
 
 ### Stage 1C gate
 

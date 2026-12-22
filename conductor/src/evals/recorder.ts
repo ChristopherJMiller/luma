@@ -223,7 +223,7 @@ export function hasWebSearchTool(json: any): boolean {
   return Array.isArray(json?.tools) && json.tools.some((t: any) => typeof t?.type === 'string' && t.type.startsWith('web_search_'))
 }
 
-function lastUserText(json: any): string {
+export function lastUserText(json: any): string {
   const msgs: any[] = Array.isArray(json?.messages) ? json.messages : []
   for (let i = msgs.length - 1; i >= 0; i--) {
     const m = msgs[i]
