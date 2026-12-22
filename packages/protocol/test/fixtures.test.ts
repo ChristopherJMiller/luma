@@ -32,10 +32,12 @@ import {
   EVENT_FIELD,
   LINK_FRAME_FIELD,
   decodeClientEvent,
+  decodeErrorInfo,
   decodeEvalSpec,
   decodeEvent,
   decodeLinkEvent,
   decodeLinkFrame,
+  decodeMe,
 } from '../src/index'
 import type { RuntimeField } from '../src/index'
 
@@ -442,5 +444,23 @@ describe('decodeEvalSpec', () => {
     const bad = structuredClone(raw)
     bad.agent.limits.max_turns = '30'
     expect(() => decodeEvalSpec(bad)).toThrow(/max_turns: expected number/)
+  })
+})
+
+// The PWA reads /v1/me and REST errors through these (Task 20).
+describe('decodeMe and decodeErrorInfo', () => {
+  it('me.json and error-info.json decode unchanged; an unknown key is ignored (S37)', () => {
+    const me = load('client', 'me.json')
+    expect(decodeMe(me)).toEqual(me)
+    const newer = { ...(me as object), theme: 'dark' }
+    expect(decodeMe(newer)).toBe(newer)
+    const err = load('client', 'error-info.json')
+    expect(decodeErrorInfo(err)).toEqual(err)
+  })
+  it('a me without budget, or an error without a message, is rejected', () => {
+    const { budget: _b, ...noBudget } = load('client', 'me.json') as Record<string, unknown>
+    expect(() => decodeMe(noBudget)).toThrow(/budget/)
+    expect(() => decodeErrorInfo({ code: 'busy' })).toThrow(/message/)
+    expect(() => decodeErrorInfo('Unauthorized')).toThrow()
   })
 })

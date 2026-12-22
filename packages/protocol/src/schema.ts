@@ -657,3 +657,18 @@ export function decodeEvalSpec(raw: unknown): EvalSpec {
   check(raw, obj(EVAL_SPEC_SHAPE), 'eval spec')
   return raw as EvalSpec
 }
+
+/** Decodes GET /v1/me for the PWA; missing keys and wrong kinds throw, unknown keys are ignored (S37). */
+export function decodeMe(raw: unknown): Me {
+  check(raw, obj(ME_SHAPE), 'me')
+  return raw as Me
+}
+
+/**
+ * Decodes a REST error body (C1). The code is not checked against C3 here: a
+ * newer Core may send one this build does not know (S37); the PWA decides.
+ */
+export function decodeErrorInfo(raw: unknown): ErrorInfo {
+  check(raw, obj(ERROR_INFO_SHAPE), 'error info')
+  return raw as ErrorInfo
+}

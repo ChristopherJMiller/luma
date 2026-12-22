@@ -2426,6 +2426,26 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
 - [ ] **Step 3: Implement** (Vite, React 19, Tailwind, `vite-plugin-pwa`, `wouter` for `/`, `/c/:rootId` and `/profile`).
 - [ ] **Step 4: Run** `pnpm --filter web test && pnpm --filter web build && nix develop -c make check-versions lint`. Expected: PASS, and `dist/manifest.webmanifest` exists.
 - [ ] **Step 5: Commit.** `git add web hack/check-versions.sh pnpm-lock.yaml && git commit -m "web: PWA scaffold, sign-in gate, service worker that never touches auth or API"`
+- **Decided while building (the plan was silent):**
+  - **Versions:**
+    - `@assistant-ui/react-markdown` is **0.14.23**, published in the same release as 0.15.29 (a minute earlier). Its peer range is `^0.15.0`.
+    - Vite 8.3.5 is the one vitest already resolved. The rest: React 19.3.1, Tailwind 4.3.5, `vite-plugin-pwa` 2.0.0, and `@vite-pwa/assets-generator` 2.0.0 for the icons (sharp's prebuilt binary loads in the flake). Also wouter 3.13.0, and shadcn 4.24.1 with preset `nova` on Radix.
+  - **The generated components needed hand edits.** The registry's components target 0.15.45, and step 3 moved the pins, which were restored. `web/README.md` records the edits: the resume and refresh buttons are gone, because their primitives are not in 0.15.29 and Luma has no resume. `make check-versions` now fails on any other `@assistant-ui/react` in the lockfile.
+  - **`pwaOptions`:**
+    - It is typed `Partial<VitePWAOptions>`, which is what `VitePWA()` takes.
+    - It lives in `src/app/pwa.ts`, so the test reads it without the build's plugins.
+    - `injectRegister: false`, and `main.tsx` registers the worker through `virtual:pwa-register`. Core's CSP (`script-src 'self'`) forbids the plugin's inline script. The built `index.html` has none.
+  - **`api()`:**
+    - `ApiError.code` is a C3 code, or one of four client codes C3 has no copy for: `unauthenticated` (any 401), `forbidden` (a status-only 403), `offline` (fetch failed) and `unknown`. The client codes have their own copy in `api.ts`.
+    - C3 copy without placeholders is the PWA's own text. Where C3's copy has placeholders, the PWA shows Core's `message`, which is the rendered copy (C1). An unknown code from a newer Core also shows Core's message.
+    - Paths must be same-origin.
+  - **`useMe()`** also returns `error` and `retry`. Offline, or Core down, shows the error's copy with "Try again", not sign-in.
+  - **`loginHref`** applies C1's `return_to` rule on the client too.
+  - **`@luma/protocol`** gains `decodeMe` and `decodeErrorInfo`.
+  - **The storage scan** is a third test file, `web/test/storage.test.ts`. It also fails on sessionStorage, IndexedDB, `document.cookie` and the Cache API.
+  - **`.gitignore`:** `/dist/` became `dist/`, so `web/dist` stays untracked.
+  - **Fonts:** the preset bundles Geist as woff2 under `/assets`, within `font-src 'self'`.
+  - **CI:** `pnpm --filter web build` is not in CI yet; Task 25's image build runs it. The web tests run in `make test-ts`, and the typecheck runs in `make lint`.
 
 ### Task 21: The chat runtime (ExternalStore over Core's WS)
 

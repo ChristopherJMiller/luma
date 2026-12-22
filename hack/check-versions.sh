@@ -14,7 +14,11 @@
 #      bundles a CLI binary) at the SDK pin, so no second CLI version can
 #      ride in (S19);
 #   5. Go's agents.SubagentTool equals SUBAGENT_TOOL in
-#      conductor/src/spike-results.ts (S19).
+#      conductor/src/spike-results.ts (S19);
+#   6. web/package.json pins @assistant-ui/react exactly at 0.15.29, and
+#      pnpm-lock.yaml resolves no other version of it (S19): the shadcn
+#      registry asks for newer ones, and its components were adapted to
+#      this one (skipped while there is no web/package.json).
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
@@ -116,6 +120,27 @@ if [[ -f $go_tool_file && -f $ts_tool_file ]]; then
 		report "cannot read SubagentTool ('$go_tool') or SUBAGENT_TOOL ('$ts_tool')"
 	elif [[ $go_tool != "$ts_tool" ]]; then
 		report "$go_tool_file SubagentTool '$go_tool' differs from $ts_tool_file SUBAGENT_TOOL '$ts_tool'"
+	fi
+fi
+
+# 6. assistant-ui: one version, the plan's (S19).
+web_pkg=web/package.json
+want_aui=0.15.29
+if [[ -f $web_pkg ]]; then
+	pinned=$(jq -r '.dependencies["@assistant-ui/react"] // empty' "$web_pkg")
+	if [[ $pinned != "$want_aui" ]]; then
+		report "$web_pkg: @assistant-ui/react must be pinned exactly as $want_aui (got '$pinned')"
+	fi
+	found_aui=0
+	while read -r key; do
+		[[ ${key%@*} == @assistant-ui/react ]] || continue
+		found_aui=$((found_aui + 1))
+		if [[ ${key##*@} != "$want_aui" ]]; then
+			report "pnpm-lock.yaml: @assistant-ui/react resolves to ${key##*@}, not $want_aui"
+		fi
+	done < <(yq '.packages | keys | .[]' pnpm-lock.yaml)
+	if ((found_aui == 0)); then
+		report "pnpm-lock.yaml: no @assistant-ui/react package is locked"
 	fi
 fi
 
