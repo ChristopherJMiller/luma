@@ -1,0 +1,23 @@
+{{- if .Values.enabled }}
+Luma {{ .Chart.AppVersion }} in namespace {{ .Release.Namespace }}.
+{{- if .Values.shed }}
+
+shed: true. Every Deployment is at 0 replicas and every CronJob suspended.
+{{- end }}
+
+Route {{ .Values.core.publicUrl }} to Service luma-core:8080. Never route
+luma-core-internal (8081, 9090): it carries the conductor link and the
+internal API.
+
+The chart creates no Secrets. Before Core starts, the namespace needs:
+  {{ .Values.core.secretName }}: OIDC_CLIENT_SECRET, SESSION_SIGNING_KEY
+  {{ .Values.core.registrySecretName }}: registry.yaml
+  {{ .Values.core.database.credentialsSecret }}, {{ .Values.conductor.database.credentialsSecret }}: username, password
+  {{ .Values.internalSecretName }}: GATEWAY_TOKEN_INTERACTIVE, GATEWAY_TOKEN_CI (two different values)
+{{- if .Values.gateway.enabled }}
+  {{ .Values.gateway.anthropicSecretName }}: ANTHROPIC_KEY_INTERACTIVE, ANTHROPIC_KEY_CI
+{{- end }}
+{{- if .Values.usageReconcile.enabled }}
+  {{ .Values.usageReconcile.adminKeySecretName }}: ANTHROPIC_ADMIN_KEY
+{{- end }}
+{{- end }}

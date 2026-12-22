@@ -72,7 +72,6 @@ lint: check-chart-sync ## golangci-lint, tsc typecheck, then helm lint over ever
 	golangci-lint run ./...
 	@# The typecheck is the exhaustiveness check for `satisfies` tables (S20).
 	pnpm -r --if-present run typecheck
-	@# A no-op until Task 26a adds charts/luma/ci/*-values.yaml.
 	@shopt -s nullglob; for f in charts/luma/ci/*-values.yaml; do \
 		echo "helm lint --strict -f $$f"; \
 		helm lint --strict charts/luma -f "$$f"; \
@@ -101,8 +100,8 @@ check-versions: ## Fail unless go.mod, the Dockerfile and the SDK/CLI pins agree
 	hack/check-versions.sh
 
 .PHONY: check-chart-sync
-check-chart-sync: ## Chart copies of agents/ equal the originals (Task 26a).
-	@echo "check-chart-sync: not yet implemented (Task 26a)"
+check-chart-sync: ## Chart copies of agents/ equal the originals (fix: hack/check-chart-sync.sh --write).
+	hack/check-chart-sync.sh
 
 .PHONY: vulncheck
 vulncheck: ## Known vulnerabilities in code Luma calls (govulncheck), and in the smokescreen it builds.
@@ -153,8 +152,8 @@ image-check: ## The image tests, against the images `make images` built.
 	go test -tags image -count=1 -timeout 15m -v ./test/image/
 
 .PHONY: chart-test
-chart-test: ## Render and assert on the Helm chart.
-	@echo "chart-test: not yet implemented (Task 26a)"
+chart-test: ## Render and assert on the Helm chart (`make test` runs these too).
+	go test -count=1 ./test/chart/
 
 ##@ End to end
 

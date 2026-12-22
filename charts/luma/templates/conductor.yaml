@@ -1,0 +1,143 @@
+{{- if .Values.enabled }}
+{{- $c := .Values.conductor }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: luma-conductor
+  labels:
+    {{- include "luma.componentLabels" (dict "ctx" $ "component" "conductor") | nindent 4 }}
+spec:
+  # One conductor, never two at once: Recreate (the newest link wins, P30).
+  replicas: {{ include "luma.replicas" (dict "ctx" $ "n" 1) }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "luma.selectorLabels" (dict "ctx" $ "component" "conductor") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "luma.componentLabels" (dict "ctx" $ "component" "conductor") | nindent 8 }}
+    spec:
+      serviceAccountName: luma-conductor
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        {{- include "luma.podSecurityContext" . | nindent 8 }}
+      {{- with include "luma.placement" (dict "v" $c) | trim }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      containers:
+        - name: conductor
+          image: {{ include "luma.image" (dict "ctx" $ "image" $c.image) }}
+          imagePullPolicy: IfNotPresent
+          command: ["/nodejs/bin/node"]
+          args: ["/app/dist/main.js"]
+          ports:
+            - name: metrics
+              containerPort: 9091
+          env:
+            - name: LUMA_GATEWAY_URL
+              value: http://luma-gateway:8080/interactive
+            # The interactive route's bearer only.
+            - name: LUMA_GATEWAY_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.internalSecretName }}
+                  key: GATEWAY_TOKEN_INTERACTIVE
+            - name: LUMA_EGRESS_PROXY
+              value: http://luma-egress-web:4750
+            - name: LUMA_CORE_URL
+              value: ws://luma-core-internal:8081/internal/v1/conductor
+            - name: LUMA_CORE_TOKEN_FILE
+              value: /var/run/secrets/luma/core/token
+            # Task 25's last layer: the platform package's native binary (S35).
+            - name: LUMA_CLI_PATH
+              value: /opt/claude-cli/claude
+            - name: LUMA_DATA_DIR
+              value: /var/lib/luma
+            # The process's own and the CLI's: the SDK's claude-resume-* dirs
+            # land in the emptyDir (S34).
+            - name: TMPDIR
+              value: /var/lib/luma/tmp
+            - name: LUMA_MAX_HOSTS
+              value: {{ $c.maxHosts | int | quote }}
+            - name: LUMA_IDLE_MINUTES
+              value: {{ $c.idleMinutes | int | quote }}
+            {{- if $c.extraCaCertsConfigMap }}
+            - name: LUMA_EXTRA_CA_CERTS
+              value: /etc/luma/extra-ca/ca.crt
+            {{- end }}
+            {{- include "luma.pgEnv" (dict "ctx" $ "secret" (required "conductor.database.credentialsSecret is required" $c.database.credentialsSecret)) | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/luma
+            - name: core-token
+              mountPath: /var/run/secrets/luma/core
+              readOnly: true
+            {{- if $c.extraCaCertsConfigMap }}
+            - name: extra-ca
+              mountPath: /etc/luma/extra-ca
+              readOnly: true
+            {{- end }}
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 10
+            failureThreshold: 3
+          # Ready once linked to Core with the memory server listening.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: metrics
+            periodSeconds: 5
+            failureThreshold: 2
+          resources:
+            {{- toYaml $c.resources | nindent 12 }}
+          securityContext:
+            {{- include "luma.containerSecurityContext" . | nindent 12 }}
+      volumes:
+        # Counted in the memory request (C8).
+        - name: data
+          emptyDir:
+            medium: Memory
+            sizeLimit: 512Mi
+        - name: core-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: luma-core-internal
+                  expirationSeconds: 600
+                  path: token
+        {{- if $c.extraCaCertsConfigMap }}
+        - name: extra-ca
+          configMap:
+            name: {{ $c.extraCaCertsConfigMap }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: luma-conductor
+  labels:
+    {{- include "luma.componentLabels" (dict "ctx" $ "component" "conductor") | nindent 4 }}
+spec:
+  selector:
+    {{- include "luma.selectorLabels" (dict "ctx" $ "component" "conductor") | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 9091
+      targetPort: metrics
+      protocol: TCP
+{{- end }}

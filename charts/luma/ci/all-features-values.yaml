@@ -1,0 +1,94 @@
+# Every feature on, and every value away from its default, so the chart
+# tests can tell a value's rendering from the default's. Synthetic.
+core:
+  image:
+    digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+  publicUrl: https://luma.example.test
+  allowedOrigins:
+    - https://luma.example.test
+    - https://alt.example.test
+  oidc:
+    issuer: https://auth.example.test/dex
+    clientId: luma-core-test
+  secretName: site-core
+  registrySecretName: site-registry
+  config:
+    existingConfigMap: site-agents
+  timezone: America/Los_Angeles
+  budget:
+    monthlyUsd: 150
+    warnRatio: 0.75
+  limits:
+    maxTurnCostUsd: 4
+    maxEvalRunCostUsd: 20
+  webfetchDenyDomains:
+    - example.org
+    - example.net
+  database:
+    host: luma-pg-rw.db.svc
+    port: 6432
+    name: luma_site
+    sslmode: verify-full
+    credentialsSecret: core-db-creds
+    conductorRole: conductor_site
+  hostAliases:
+    - ip: 10.96.0.53
+      hostnames:
+        - auth.example.test
+  nodeSelector:
+    kubernetes.io/arch: arm64
+  tolerations:
+    - key: luma
+      operator: Exists
+      effect: NoSchedule
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 1
+          preference:
+            matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: In
+                values: [node-a]
+conductor:
+  image:
+    digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
+  maxHosts: 3
+  idleMinutes: 7
+  database:
+    credentialsSecret: conductor-db-creds
+  extraCaCertsConfigMap: e2e-ca
+  nodeSelector:
+    kubernetes.io/arch: arm64
+internalSecretName: site-internal
+gateway:
+  replicas: 3
+  anthropicSecretName: site-anthropic
+egress:
+  web:
+    image:
+      digest: sha256:3333333333333333333333333333333333333333333333333333333333333333
+    extraDenyRanges:
+      - 203.0.113.0/24
+    denyAddresses:
+      - 198.51.100.7
+    acl:
+      extraGlobalDenyList:
+        - discord.com
+        - "*.discord.com"
+evals:
+  enabled: true
+  nightlySchedule: "0 3 * * *"
+  weeklySchedule: "0 4 * * 1"
+usageReconcile:
+  enabled: true
+  keys:
+    luma-all: luma-gateway
+  adminKeySecretName: site-anthropic-admin
+priorityClass:
+  name: site-batch
+  value: -10
+serviceMonitor:
+  enabled: true
+  labels:
+    release: kube-prometheus-stack

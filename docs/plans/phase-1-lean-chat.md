@@ -2921,6 +2921,28 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
 - [ ] **Step 3: Write the chart's core side**, and extend `hack/check-versions.sh`: the `@sha256:` digest in the Makefile's `AGENTGATEWAY_IMAGE` equals `gateway.image.digest` in `charts/luma/values.yaml`.
 - [ ] **Step 4: Run** `nix develop -c make chart-test lint check-versions`. Expected: PASS for these tests.
 - [ ] **Step 5: Commit.** `git add charts test/chart hack/check-chart-sync.sh hack/check-versions.sh Makefile go.mod go.sum && git commit -m "chart: core and conductor, projected tokens, enabled/shed switches"`
+- **Decided while building (the plan was silent):**
+  - **Object names are fixed** (`luma-core`, `luma-core-internal`, `luma-conductor`, the six ServiceAccounts, `luma-config`): one release per namespace. C6's defaults and C8's table already name these Services, and the ClusterRoleBinding `luma-core-tokenreview` is cluster-wide anyway.
+  - **All six ServiceAccounts render whenever `enabled`**, gateway, egress, evals and reconcile included, whatever those components' switches. `LUMA_INTERNAL_PRINCIPALS` names `luma-evals` and `luma-usage-reconcile` in every install, and an unused account with no token is harmless.
+  - **Required values are enforced by the templates, not the schema** (`required "core.publicUrl is required"`, and so on), so `enabled: false` renders with no other value. The schema checks types and shapes. Every object has `additionalProperties: false`, so a typo such as `core.timezon` fails to render.
+  - **The NetworkPolicy refuses an empty peer list twice.** An empty or missing `from` admits every source.
+    - The schema requires `publicFrom` and `metricsFrom` with `minItems: 1`. A `--set …=null` deletes the key, so the schema's `required` is what catches it.
+    - The template fails on an empty list, and on any peer that is not a non-empty map, even with `--skip-schema-validation`.
+    - `--set x={}` gives `[""]`, not an empty list, so the tests use `--set-json` for the empty case.
+  - **The core and conductor env set C6's listen addresses explicitly** (`:8080`, `:8081`, `:9090`), where the program defaults would do, so the ports in the Services, probes and NetworkPolicy are visibly the ones the program binds. `LUMA_ADMIN_LISTEN` is never set: it stays the loopback default, and no port 8082 is ever exposed.
+  - **Every pod sets `enableServiceLinks: false`.** Service links would add `LUMA_CORE_PORT`, `LUMA_GATEWAY_SERVICE_HOST` and the like to the env. `KUBERNETES_SERVICE_HOST` is injected anyway.
+  - **Pod security:** `runAsUser`/`runAsGroup`/`fsGroup` are 65532 (the images' user), so the projected token files are readable. Both containers' probes are on the metrics port with a `startupProbe` (Core runs its migrations before it serves), as Task 15 serves them for Core and `main.ts` for the conductor.
+  - **Core's API token** is projected with `expirationSeconds: 3600` and no audience (the API server's), next to `kube-root-ca.crt`'s `ca.crt`.
+  - **Core carries no checksum annotation at all**: it watches both its config and its registry.
+  - **`make test` runs the chart tests** (no build tag), so CI's check job runs them; `make chart-test` runs only them.
+  - **Beyond the plan's list, the tests also check:**
+    - every name that Core's loader marks `required`, and the conductor's `required(…)`, has a row in `TestEnvCoversC6`, so a new required variable fails the chart test;
+    - each file and directory those variables name is inside a volume mount;
+    - `TestSchemaRejectsBadValues` names the schema path that refused each bad value;
+    - `TestRequiredValues`, and `TestCIValuesRender` (the release's labels on every object; no service links).
+  - **Mutations:**
+    - 40 chart mutations were all caught, among them Recreate→RollingUpdate, the CI token on the conductor, `TMPDIR=/tmp`, a writable root, the digest dropped, `cluster-admin`, a gateway peer on `:8081`, a chart copy drifting, a checksum on the registry, and either NetworkPolicy guard removed.
+    - 5 check-versions mutations were caught (values digest, tag or repository; the Makefile's digest; an unpinned Makefile image), and 5 check-chart-sync ones (an extra, missing or differing copy; an original that moved).
 
 ### Task 26b: The Helm chart, edge side (gateway, smokescreen, CronJobs, monitors)
 

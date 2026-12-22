@@ -22,7 +22,9 @@
 #   6. web/package.json pins @assistant-ui/react exactly at 0.15.29, and
 #      pnpm-lock.yaml resolves no other version of it (S19): the shadcn
 #      registry asks for newer ones, and its components were adapted to
-#      this one (skipped while there is no web/package.json).
+#      this one (skipped while there is no web/package.json);
+#   7. the chart's gateway.image is the Makefile's AGENTGATEWAY_IMAGE, the
+#      image Spike G tests: the same repository, tag and digest (S19).
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
@@ -185,6 +187,17 @@ if [[ -f $web_pkg ]]; then
 	done < <(yq '.packages | keys | .[]' pnpm-lock.yaml)
 	if ((found_aui == 0)); then
 		report "pnpm-lock.yaml: no @assistant-ui/react package is locked"
+	fi
+fi
+
+# 7. The chart's agentgateway image is the one Spike G tests.
+make_gw=$(sed -n 's/^AGENTGATEWAY_IMAGE ?= *//p' Makefile)
+if [[ ! $make_gw =~ ^([^:@]+):([^@]+)@(sha256:[0-9a-f]{64})$ ]]; then
+	report "Makefile: AGENTGATEWAY_IMAGE '$make_gw' is not repository:tag@sha256:<digest>"
+else
+	chart_gw=$(yq '.gateway.image.repository + ":" + .gateway.image.tag + "@" + .gateway.image.digest' charts/luma/values.yaml)
+	if [[ $chart_gw != "$make_gw" ]]; then
+		report "charts/luma/values.yaml: gateway.image is $chart_gw, the Makefile's AGENTGATEWAY_IMAGE (Spike G's) is $make_gw"
 	fi
 fi
 

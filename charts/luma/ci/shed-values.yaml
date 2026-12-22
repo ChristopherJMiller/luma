@@ -1,0 +1,20 @@
+# shed: true scales every Deployment to 0 and suspends every CronJob, with
+# every CronJob rendered. Synthetic.
+shed: true
+core:
+  publicUrl: https://luma.example.test
+  oidc:
+    issuer: https://auth.example.test/dex
+    clientId: luma-core
+  database:
+    host: luma-pg-rw
+    credentialsSecret: luma-core-db
+conductor:
+  database:
+    credentialsSecret: luma-conductor-db
+evals:
+  enabled: true
+  nightlySchedule: "0 3 * * *"
+  weeklySchedule: "0 4 * * 1"
+usageReconcile:
+  enabled: true

@@ -1,0 +1,332 @@
+# Luma's chart values: the whole C8 table (docs/plans/phase-1-lean-chat.md).
+# Required values are empty here; the chart fails to render without them.
+# The chart creates no Secrets: the site provides them by name.
+
+# false: the chart renders no objects at all (P26).
+enabled: true
+# true: every Deployment scales to 0 and every CronJob is suspended.
+shed: false
+
+# Core: the only owner of state (sessions, memory, ledger). Each image is
+# {repository, tag, digest}; tag defaults to the chart's appVersion, and a
+# digest, when set, pins it.
+core:
+  image:
+    repository: ghcr.io/christopherjmiller/luma-core
+    tag: ""
+    digest: ""
+  # Required: http(s)://host[:port], where people reach Luma.
+  publicUrl: ""
+  # Origins allowed besides the public URL's; empty: the public URL's alone.
+  allowedOrigins: []
+  oidc:
+    # Required: the OIDC issuer URL and Core's client id there.
+    issuer: ""
+    clientId: ""
+  # Keys OIDC_CLIENT_SECRET and SESSION_SIGNING_KEY (base64, at least 32 bytes).
+  secretName: luma-core
+  # Key registry.yaml, mounted at /etc/luma/registry/. Core watches it; the
+  # chart puts no checksum on a Secret it does not own.
+  registrySecretName: luma-registry
+  config:
+    # A ConfigMap of *.agent.md files and models.yaml, mounted at
+    # /etc/luma/config; empty: the chart's own, from files/.
+    existingConfigMap: ""
+  timezone: UTC
+  budget:
+    monthlyUsd: 200
+    warnRatio: 0.8
+  limits:
+    maxTurnCostUsd: 5
+    maxEvalRunCostUsd: 25
+  # Apexes WebFetch may not reach (each also denies its subdomains).
+  webfetchDenyDomains: []
+  database:
+    # Required: the Postgres host.
+    host: ""
+    port: 5432
+    name: luma
+    sslmode: require
+    # Required: a Secret with keys username and password (the Zalando
+    # operator's names), for Core's role.
+    credentialsSecret: ""
+    # The role the conductor logs in as; Core grants it its tables.
+    conductorRole: luma_conductor
+  hostAliases: []
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 768Mi
+  affinity: {}
+  nodeSelector: {}
+  tolerations: []
+
+# The conductor: hosts the Agent SDK, one CLI per active conversation.
+conductor:
+  image:
+    repository: ghcr.io/christopherjmiller/luma-conductor
+    tag: ""
+    digest: ""
+  maxHosts: 4
+  # IDLE_EVICT_MS / 60000 (conductor/src/spike-results.ts; S4).
+  idleMinutes: 10
+  database:
+    # Required: a Secret with keys username and password, for the
+    # conductor's role.
+    credentialsSecret: ""
+  # e2e only: a ConfigMap with key ca.crt, mounted at /etc/luma/extra-ca/
+  # (LUMA_EXTRA_CA_CERTS).
+  extraCaCertsConfigMap: ""
+  # The 512Mi memory emptyDir at /var/lib/luma counts toward the limit, so it
+  # is in the request: 4 hosts x 400Mi + 200Mi node + 256Mi working set.
+  resources:
+    requests:
+      cpu: 200m
+      memory: 2Gi
+    limits:
+      memory: 3Gi
+  affinity: {}
+  nodeSelector: {}
+  tolerations: []
+
+# Keys GATEWAY_TOKEN_INTERACTIVE (the gateway and the conductor) and
+# GATEWAY_TOKEN_CI (the gateway and evals). Each pod gets only its own key.
+internalSecretName: luma-internal
+
+# agentgateway, in front of Anthropic (Task 26b).
+gateway:
+  enabled: true
+  image:
+    repository: ghcr.io/agentgateway/agentgateway
+    tag: v1.6.0
+    # Must equal the Makefile's AGENTGATEWAY_IMAGE digest (make check-versions).
+    digest: sha256:9d3e6044ddcdc0878b1787f77bd401252b95e22684203fb5e874c4c42d2ed90c
+  replicas: 2
+  # Keys ANTHROPIC_KEY_INTERACTIVE and ANTHROPIC_KEY_CI, as files under
+  # /run/secrets/anthropic/.
+  anthropicSecretName: luma-anthropic
+  upstream:
+    host: api.anthropic.com
+    port: 443
+    # true: a backendTLS policy with the image's roots ({}); false: none.
+    tls: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  affinity: {}
+  nodeSelector: {}
+  tolerations: []
+
+# smokescreen `web`: WebFetch's egress proxy (Task 26b).
+egress:
+  web:
+    enabled: true
+    image:
+      repository: ghcr.io/christopherjmiller/luma-smokescreen
+      tag: ""
+      digest: ""
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+    affinity: {}
+    nodeSelector: {}
+    tolerations: []
+    # smokescreen already denies these; they are listed to state intent.
+    denyRanges:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+      - 169.254.0.0/16
+      - 127.0.0.0/8
+      - 0.0.0.0/8
+      - 192.0.0.0/24
+      - 198.18.0.0/15
+      - 240.0.0.0/4
+      - fc00::/7
+      - fe80::/10
+      - ::ffff:0:0/96
+      - ::1/128
+      - 64:ff9b::/96
+      - 64:ff9b:1::/48
+      - 2002::/16
+      - 2001::/32
+    extraDenyRanges: []
+    # e2e only.
+    allowRanges: []
+    denyAddresses: []
+    acl:
+      # The curated exfil-deny list (section 13.2): tunnels, request
+      # catchers, OAST, paste and file drops, messaging webhooks. Each *.x
+      # glob is paired with its apex where the apex serves the same thing.
+      # api.anthropic.com:443 stays allowed (the CLI's WebFetch domain
+      # check, S33): the chart fails to render if either list matches it.
+      globalDenyList:
+        # Tunnels
+        - "*.ngrok.io"
+        - "*.ngrok.app"
+        - "*.ngrok-free.app"
+        - "*.ngrok.dev"
+        - "*.ngrok-free.dev"
+        - "*.trycloudflare.com"
+        - "*.loca.lt"
+        - "*.localtunnel.me"
+        - "*.localhost.run"
+        - "*.lhr.life"
+        - "*.serveo.net"
+        - "*.pagekite.me"
+        - "*.bore.pub"
+        - "*.devtunnels.ms"
+        - "*.pinggy.link"
+        - "*.pinggy.online"
+        - "*.tunnelmole.net"
+        - "*.zrok.io"
+        # Request catchers
+        - webhook.site
+        - "*.webhook.site"
+        - "*.requestcatcher.com"
+        - requestbin.com
+        - "*.requestbin.com"
+        - "*.pipedream.net"
+        - beeceptor.com
+        - "*.beeceptor.com"
+        - hookbin.com
+        - "*.hookbin.com"
+        - requestinspector.com
+        - "*.requestinspector.com"
+        - postb.in
+        - "*.postb.in"
+        # OAST
+        - interact.sh
+        - "*.interact.sh"
+        - "*.oast.fun"
+        - "*.oast.pro"
+        - "*.oast.live"
+        - "*.oast.site"
+        - "*.oast.online"
+        - "*.oast.me"
+        - "*.burpcollaborator.net"
+        - "*.oastify.com"
+        - "*.dnslog.cn"
+        - "*.ceye.io"
+        - canarytokens.com
+        - "*.canarytokens.com"
+        - "*.canarytokens.org"
+        # Paste and file drop (this also blocks reading them)
+        - pastebin.com
+        - "*.pastebin.com"
+        - paste.ee
+        - hastebin.com
+        - dpaste.org
+        - dpaste.com
+        - rentry.co
+        - rentry.org
+        - paste.rs
+        - ix.io
+        - sprunge.us
+        - termbin.com
+        - transfer.sh
+        - "*.transfer.sh"
+        - file.io
+        - 0x0.st
+        - temp.sh
+        - bashupload.com
+        - catbox.moe
+        - "*.catbox.moe"
+        - gofile.io
+        - "*.gofile.io"
+        - oshi.at
+        - uguu.se
+        - "*.uguu.se"
+        - filebin.net
+        - "*.filebin.net"
+        - pixeldrain.com
+        - tmpfiles.org
+        - privatebin.net
+        - controlc.com
+        - justpaste.it
+        # Messaging webhooks
+        - api.telegram.org
+        - hooks.slack.com
+        - ntfy.sh
+      # Site additions (Discord, for one).
+      extraGlobalDenyList: []
+
+# The eval CronJobs (Task 26b): the conductor image running
+# /app/dist/evals/main.js. Golden tasks come from existingConfigMap (empty:
+# files/evals), mounted at /etc/luma/evals.
+evals:
+  enabled: false
+  # Required when enabled: cron schedules, in the cluster's time zone.
+  nightlySchedule: ""
+  weeklySchedule: ""
+  existingConfigMap: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 768Mi
+    limits:
+      memory: 1536Mi
+  gateJob:
+    # true (only with `helm template --show-only`): Job luma-evals-gate, the
+    # evals container plus a native-sidecar gateway carrying only `ci`.
+    render: false
+  affinity: {}
+  nodeSelector: {}
+  tolerations: []
+
+# The daily usage reconcile (Task 26b): the core image running
+# `luma-core usage-reconcile`.
+usageReconcile:
+  enabled: false
+  schedule: "30 7 * * *"
+  timeZone: Etc/UTC
+  # Target -> Console API key name (LUMA_RECONCILE_KEYS; S45). One key for
+  # both classes: {luma-all: <key name>}.
+  keys:
+    luma-interactive: luma-gateway-interactive
+    luma-ci: luma-gateway-ci
+  # Key ANTHROPIC_ADMIN_KEY, mounted by this CronJob only.
+  adminKeySecretName: luma-anthropic-admin
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+  affinity: {}
+  nodeSelector: {}
+  tolerations: []
+
+# For the evals and reconcile pods only; serving pods get none (P25).
+priorityClass:
+  create: true
+  name: luma-batch
+  value: -5
+
+serviceMonitor:
+  enabled: false
+  labels: {}
+
+# NetworkPolicy luma-core (S44): defence in depth, never relied on.
+networkPolicy:
+  enabled: true
+  # Who may reach Core's public port 8080.
+  publicFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: traefik
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: traefik
+  # Who may scrape Core's metrics port 9090.
+  metricsFrom:
+    - namespaceSelector: {}

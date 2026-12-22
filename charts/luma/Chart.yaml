@@ -1,0 +1,12 @@
+apiVersion: v2
+name: luma
+description: Luma, a household agent platform powered by Claude, in one chart.
+type: application
+# The chart's own version. CI publishes it with the three images (Task 29).
+version: 0.1.0
+# Every Luma image's tag defaults to this.
+appVersion: "0.1.0"
+home: https://github.com/ChristopherJMiller/luma
+sources:
+  - https://github.com/ChristopherJMiller/luma
+kubeVersion: ">=1.33.0-0"

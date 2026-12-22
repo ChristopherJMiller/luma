@@ -1,0 +1,195 @@
+{{- if .Values.enabled }}
+{{- $c := .Values.core }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: luma-core
+  labels:
+    {{- include "luma.componentLabels" (dict "ctx" $ "component" "core") | nindent 4 }}
+spec:
+  # One Core: it owns the conductor link (newest link wins, P30).
+  replicas: {{ include "luma.replicas" (dict "ctx" $ "n" 1) }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "luma.selectorLabels" (dict "ctx" $ "component" "core") | nindent 6 }}
+  template:
+    metadata:
+      # No checksum annotations: Core watches its config and registry.
+      labels:
+        {{- include "luma.componentLabels" (dict "ctx" $ "component" "core") | nindent 8 }}
+    spec:
+      serviceAccountName: luma-core
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- include "luma.podSecurityContext" . | nindent 8 }}
+      {{- with $c.hostAliases }}
+      hostAliases:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with include "luma.placement" (dict "v" $c) | trim }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      containers:
+        - name: core
+          image: {{ include "luma.image" (dict "ctx" $ "image" $c.image) }}
+          imagePullPolicy: IfNotPresent
+          args: ["serve"]
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: internal
+              containerPort: 8081
+            - name: metrics
+              containerPort: 9090
+          env:
+            - name: LUMA_PUBLIC_URL
+              value: {{ required "core.publicUrl is required" $c.publicUrl | quote }}
+            {{- with $c.allowedOrigins }}
+            - name: LUMA_ALLOWED_ORIGINS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            - name: LUMA_LISTEN
+              value: ":8080"
+            - name: LUMA_INTERNAL_LISTEN
+              value: ":8081"
+            - name: LUMA_METRICS_LISTEN
+              value: ":9090"
+            - name: LUMA_OIDC_ISSUER
+              value: {{ required "core.oidc.issuer is required" $c.oidc.issuer | quote }}
+            - name: LUMA_OIDC_CLIENT_ID
+              value: {{ required "core.oidc.clientId is required" $c.oidc.clientId | quote }}
+            - name: LUMA_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $c.secretName }}
+                  key: OIDC_CLIENT_SECRET
+            - name: LUMA_SESSION_SIGNING_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $c.secretName }}
+                  key: SESSION_SIGNING_KEY
+            - name: LUMA_INTERNAL_AUDIENCE
+              value: luma-core-internal
+            - name: LUMA_INTERNAL_PRINCIPALS
+              value: {{ include "luma.internalPrincipals" . | quote }}
+            - name: LUMA_KUBE_TOKEN_FILE
+              value: /var/run/secrets/luma/kube/token
+            - name: LUMA_KUBE_CA_FILE
+              value: /var/run/secrets/luma/kube/ca.crt
+            {{- include "luma.pgEnv" (dict "ctx" $ "secret" (required "core.database.credentialsSecret is required" $c.database.credentialsSecret)) | nindent 12 }}
+            - name: LUMA_CONDUCTOR_DB_ROLE
+              value: {{ $c.database.conductorRole | quote }}
+            - name: LUMA_CONFIG_DIR
+              value: /etc/luma/config
+            - name: LUMA_REGISTRY_FILE
+              value: /etc/luma/registry/registry.yaml
+            - name: LUMA_TIMEZONE
+              value: {{ $c.timezone | quote }}
+            - name: LUMA_BUDGET_MONTHLY_USD
+              value: {{ $c.budget.monthlyUsd | toString | quote }}
+            - name: LUMA_BUDGET_WARN_RATIO
+              value: {{ $c.budget.warnRatio | toString | quote }}
+            - name: LUMA_MAX_TURN_COST_USD
+              value: {{ $c.limits.maxTurnCostUsd | toString | quote }}
+            - name: LUMA_EVAL_MAX_COST_USD
+              value: {{ $c.limits.maxEvalRunCostUsd | toString | quote }}
+            {{- with $c.webfetchDenyDomains }}
+            - name: LUMA_WEBFETCH_DENY_DOMAINS
+              value: {{ join "," . | quote }}
+            {{- end }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/luma/config
+              readOnly: true
+            - name: registry
+              mountPath: /etc/luma/registry
+              readOnly: true
+            - name: kube-token
+              mountPath: /var/run/secrets/luma/kube
+              readOnly: true
+          # Probes on the metrics port, where Core serves them (Task 15).
+          # Readiness: the database and the catalog.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: metrics
+            periodSeconds: 5
+            failureThreshold: 2
+          resources:
+            {{- toYaml $c.resources | nindent 12 }}
+          securityContext:
+            {{- include "luma.containerSecurityContext" . | nindent 12 }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $c.config.existingConfigMap | default "luma-config" }}
+        - name: registry
+          secret:
+            secretName: {{ $c.registrySecretName }}
+            items:
+              - key: registry.yaml
+                path: registry.yaml
+        # An API-audience token and the cluster CA, for TokenReview (P20).
+        - name: kube-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+---
+# The PWA and the client API, behind the site's ingress.
+apiVersion: v1
+kind: Service
+metadata:
+  name: luma-core
+  labels:
+    {{- include "luma.componentLabels" (dict "ctx" $ "component" "core") | nindent 4 }}
+spec:
+  selector:
+    {{- include "luma.selectorLabels" (dict "ctx" $ "component" "core") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+---
+# The conductor link, the internal API, and metrics: never routed publicly.
+apiVersion: v1
+kind: Service
+metadata:
+  name: luma-core-internal
+  labels:
+    {{- include "luma.componentLabels" (dict "ctx" $ "component" "core") | nindent 4 }}
+spec:
+  selector:
+    {{- include "luma.selectorLabels" (dict "ctx" $ "component" "core") | nindent 4 }}
+  ports:
+    - name: internal
+      port: 8081
+      targetPort: internal
+      protocol: TCP
+    - name: metrics
+      port: 9090
+      targetPort: metrics
+      protocol: TCP
+{{- end }}

@@ -1,0 +1,252 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Luma chart values (C8)",
+  "description": "Required values are checked by the templates, so enabled: false renders without them.",
+  "type": "object",
+  "additionalProperties": false,
+  "definitions": {
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "tag", "digest"],
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "tag": { "type": "string", "description": "Empty: the chart's appVersion." },
+        "digest": { "type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$" }
+      }
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requests": { "type": "object" },
+        "limits": { "type": "object" }
+      }
+    },
+    "affinity": { "type": "object" },
+    "nodeSelector": { "type": "object", "additionalProperties": { "type": "string" } },
+    "tolerations": { "type": "array", "items": { "type": "object" } },
+    "secretName": { "type": "string", "minLength": 1 },
+    "optionalName": { "type": "string" },
+    "cron": { "type": "string" },
+    "stringList": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "cidrList": { "type": "array", "items": { "type": "string", "pattern": "^[0-9a-fA-F:.]+/[0-9]{1,3}$" } },
+    "usd": { "type": "number", "exclusiveMinimum": 0 },
+    "peers": {
+      "type": "array",
+      "minItems": 1,
+      "description": "NetworkPolicy peers. Never empty: an empty `from` admits every source.",
+      "items": { "type": "object", "minProperties": 1 }
+    }
+  },
+  "properties": {
+    "enabled": { "type": "boolean", "description": "false: no objects at all (P26)." },
+    "shed": { "type": "boolean", "description": "true: every Deployment at 0 replicas, every CronJob suspended." },
+    "core": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "image": { "$ref": "#/definitions/image" },
+        "publicUrl": { "type": "string", "pattern": "^(https?://[^/?#]+/?)?$" },
+        "allowedOrigins": { "type": "array", "items": { "type": "string", "pattern": "^https?://[^/?#]+$" } },
+        "oidc": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "issuer": { "type": "string" },
+            "clientId": { "type": "string" }
+          }
+        },
+        "secretName": { "$ref": "#/definitions/secretName" },
+        "registrySecretName": { "$ref": "#/definitions/secretName" },
+        "config": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingConfigMap": { "$ref": "#/definitions/optionalName" }
+          }
+        },
+        "timezone": { "type": "string", "minLength": 1 },
+        "budget": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "monthlyUsd": { "$ref": "#/definitions/usd" },
+            "warnRatio": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maxTurnCostUsd": { "$ref": "#/definitions/usd" },
+            "maxEvalRunCostUsd": { "$ref": "#/definitions/usd" }
+          }
+        },
+        "webfetchDenyDomains": { "$ref": "#/definitions/stringList" },
+        "database": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "host": { "type": "string" },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "name": { "type": "string", "minLength": 1 },
+            "sslmode": { "enum": ["disable", "allow", "prefer", "require", "verify-ca", "verify-full"] },
+            "credentialsSecret": { "$ref": "#/definitions/optionalName" },
+            "conductorRole": { "type": "string", "minLength": 1 }
+          }
+        },
+        "hostAliases": { "type": "array", "items": { "type": "object" } },
+        "resources": { "$ref": "#/definitions/resources" },
+        "affinity": { "$ref": "#/definitions/affinity" },
+        "nodeSelector": { "$ref": "#/definitions/nodeSelector" },
+        "tolerations": { "$ref": "#/definitions/tolerations" }
+      }
+    },
+    "conductor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "image": { "$ref": "#/definitions/image" },
+        "maxHosts": { "type": "integer", "minimum": 1 },
+        "idleMinutes": { "type": "integer", "minimum": 1 },
+        "database": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "credentialsSecret": { "$ref": "#/definitions/optionalName" }
+          }
+        },
+        "extraCaCertsConfigMap": { "$ref": "#/definitions/optionalName" },
+        "resources": { "$ref": "#/definitions/resources" },
+        "affinity": { "$ref": "#/definitions/affinity" },
+        "nodeSelector": { "$ref": "#/definitions/nodeSelector" },
+        "tolerations": { "$ref": "#/definitions/tolerations" }
+      }
+    },
+    "internalSecretName": { "$ref": "#/definitions/secretName" },
+    "gateway": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "image": { "$ref": "#/definitions/image" },
+        "replicas": { "type": "integer", "minimum": 1 },
+        "anthropicSecretName": { "$ref": "#/definitions/secretName" },
+        "upstream": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["host", "port", "tls"],
+          "properties": {
+            "host": { "type": "string", "minLength": 1 },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "tls": { "type": "boolean", "description": "true: a backendTLS policy ({}), false: none (null). S26." }
+          }
+        },
+        "resources": { "$ref": "#/definitions/resources" },
+        "affinity": { "$ref": "#/definitions/affinity" },
+        "nodeSelector": { "$ref": "#/definitions/nodeSelector" },
+        "tolerations": { "$ref": "#/definitions/tolerations" }
+      }
+    },
+    "egress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "web": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "image": { "$ref": "#/definitions/image" },
+            "resources": { "$ref": "#/definitions/resources" },
+            "affinity": { "$ref": "#/definitions/affinity" },
+            "nodeSelector": { "$ref": "#/definitions/nodeSelector" },
+            "tolerations": { "$ref": "#/definitions/tolerations" },
+            "denyRanges": { "$ref": "#/definitions/cidrList" },
+            "extraDenyRanges": { "$ref": "#/definitions/cidrList" },
+            "allowRanges": { "$ref": "#/definitions/cidrList" },
+            "denyAddresses": { "$ref": "#/definitions/stringList" },
+            "acl": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "globalDenyList": { "$ref": "#/definitions/stringList" },
+                "extraGlobalDenyList": { "$ref": "#/definitions/stringList" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "evals": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "nightlySchedule": { "$ref": "#/definitions/cron" },
+        "weeklySchedule": { "$ref": "#/definitions/cron" },
+        "existingConfigMap": { "$ref": "#/definitions/optionalName" },
+        "resources": { "$ref": "#/definitions/resources" },
+        "gateJob": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "render": { "type": "boolean" }
+          }
+        },
+        "affinity": { "$ref": "#/definitions/affinity" },
+        "nodeSelector": { "$ref": "#/definitions/nodeSelector" },
+        "tolerations": { "$ref": "#/definitions/tolerations" }
+      }
+    },
+    "usageReconcile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "schedule": { "$ref": "#/definitions/cron" },
+        "timeZone": { "type": "string", "minLength": 1 },
+        "keys": {
+          "type": "object",
+          "minProperties": 1,
+          "description": "Target -> Console API key name (S45).",
+          "propertyNames": { "enum": ["luma-interactive", "luma-ci", "luma-all"] },
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        },
+        "adminKeySecretName": { "$ref": "#/definitions/secretName" },
+        "resources": { "$ref": "#/definitions/resources" },
+        "affinity": { "$ref": "#/definitions/affinity" },
+        "nodeSelector": { "$ref": "#/definitions/nodeSelector" },
+        "tolerations": { "$ref": "#/definitions/tolerations" }
+      }
+    },
+    "priorityClass": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "create": { "type": "boolean" },
+        "name": { "type": "string", "minLength": 1 },
+        "value": { "type": "integer", "maximum": 0 }
+      }
+    },
+    "serviceMonitor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "labels": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "publicFrom", "metricsFrom"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "publicFrom": { "$ref": "#/definitions/peers" },
+        "metricsFrom": { "$ref": "#/definitions/peers" }
+      }
+    }
+  }
+}

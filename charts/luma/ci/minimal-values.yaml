@@ -1,0 +1,12 @@
+# The required values only; every other value is the default. Synthetic.
+core:
+  publicUrl: https://luma.example.test
+  oidc:
+    issuer: https://auth.example.test/dex
+    clientId: luma-core
+  database:
+    host: luma-pg-rw
+    credentialsSecret: luma-core-db
+conductor:
+  database:
+    credentialsSecret: luma-conductor-db

@@ -1,0 +1,13 @@
+{{- if and .Values.enabled .Values.priorityClass.create }}
+# The evals and reconcile pods only; serving pods run at priority 0 (P25).
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: {{ .Values.priorityClass.name }}
+  labels:
+    {{- include "luma.labels" . | nindent 4 }}
+value: {{ .Values.priorityClass.value | int }}
+preemptionPolicy: Never
+globalDefault: false
+description: Luma's batch pods (evals, usage reconcile); they never preempt.
+{{- end }}

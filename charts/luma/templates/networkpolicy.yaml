@@ -1,0 +1,52 @@
+{{- if and .Values.enabled .Values.networkPolicy.enabled }}
+{{- /* An empty or missing `from` admits every source: refuse it, and any
+peer that is not a selector map, even with the schema skipped. */}}
+{{- range $key, $peers := dict "publicFrom" .Values.networkPolicy.publicFrom "metricsFrom" .Values.networkPolicy.metricsFrom }}
+{{- if or (not (kindIs "slice" $peers)) (empty $peers) }}
+{{- fail (printf "networkPolicy.%s must list at least one peer (an empty `from` admits every source)" $key) }}
+{{- end }}
+{{- range $peers }}
+{{- if or (not (kindIs "map" .)) (empty .) }}
+{{- fail (printf "networkPolicy.%s: every peer is a non-empty selector map, not %v" $key (toJson .)) }}
+{{- end }}
+{{- end }}
+{{- end }}
+# Defence in depth, never relied on (S44): TokenReview (P20) and the Origin
+# guard stay the controls. Inert on flannel; enforced once the cluster runs a
+# NetworkPolicy implementation.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: luma-core
+  labels:
+    {{- include "luma.componentLabels" (dict "ctx" $ "component" "core") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "luma.selectorLabels" (dict "ctx" $ "component" "core") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    # The internal API: this release's conductor, evals and reconcile pods.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: luma
+              app.kubernetes.io/instance: {{ .Release.Name }}
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values: [conductor, evals, usage-reconcile]
+      ports:
+        - protocol: TCP
+          port: 8081
+    - from:
+        {{- toYaml .Values.networkPolicy.publicFrom | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 8080
+    - from:
+        {{- toYaml .Values.networkPolicy.metricsFrom | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 9090
+{{- end }}

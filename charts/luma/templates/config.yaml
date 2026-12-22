@@ -1,0 +1,12 @@
+{{- if and .Values.enabled (not .Values.core.config.existingConfigMap) }}
+# The agents and models.yaml (files/, copies of agents/: make check-chart-sync).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: luma-config
+  labels:
+    {{- include "luma.componentLabels" (dict "ctx" $ "component" "core") | nindent 4 }}
+data:
+  {{- (.Files.Glob "files/agents/*.agent.md").AsConfig | nindent 2 }}
+  {{- (.Files.Glob "files/models.yaml").AsConfig | nindent 2 }}
+{{- end }}
