@@ -41,6 +41,8 @@ var sleep = func(ctx context.Context, d time.Duration) error {
 // when longer, re-reading tokenFile each time; any other non-2xx, or a sixth
 // 503, is an error. The Admin key is used only by c and goes nowhere else.
 func Run(ctx context.Context, c *AdminClient, core *http.Client, coreURL, tokenFile string, day time.Time, names []string) error {
+	ctx, cancel := context.WithTimeout(ctx, runTimeout)
+	defer cancel()
 	ids, err := c.WorkspaceIDs(ctx, names)
 	if err != nil {
 		return err
@@ -108,12 +110,29 @@ func post(ctx context.Context, core *http.Client, coreURL, tokenFile string, bod
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	var ra time.Duration
-	if s, err := strconv.Atoi(strings.TrimSpace(resp.Header.Get("Retry-After"))); err == nil && s > 0 {
-		ra = time.Duration(s) * time.Second
-	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		_ = json.Unmarshal(data, &res) // the response is informational; a bad one does not fail a stored run
 	}
-	return resp.StatusCode, ra, res, nil
+	return resp.StatusCode, parseRetryAfter(resp.Header.Get("Retry-After")), res, nil
+}
+
+// maxRetryAfter caps a server's Retry-After; an overflowing value is the cap.
+const maxRetryAfter = 60 * time.Second
+
+// runTimeout bounds a whole run, retries included.
+const runTimeout = 10 * time.Minute
+
+// parseRetryAfter reads delta-seconds, capped at maxRetryAfter. A missing or
+// unreadable value is 0; one too large for an int is the cap.
+func parseRetryAfter(v string) time.Duration {
+	s, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+	switch {
+	case errors.Is(err, strconv.ErrRange) && !strings.HasPrefix(strings.TrimSpace(v), "-"):
+		return maxRetryAfter
+	case err != nil || s <= 0:
+		return 0
+	case s >= int64(maxRetryAfter/time.Second):
+		return maxRetryAfter
+	}
+	return time.Duration(s) * time.Second
 }
