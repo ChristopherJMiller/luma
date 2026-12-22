@@ -1829,7 +1829,9 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
 - **Rules:**
   - `append` inserts in order in one transaction, with `ON CONFLICT … WHERE uuid IS NOT NULL DO NOTHING`.
   - Entries are stored as `JSON.stringify(entry)` text, and `load` returns `JSON.parse` of each row in `seq` order.
-  - `delete` removes every subpath of one sdk session. `deleteProject` removes every row of a tree.
+  - `delete` removes every subpath of one sdk session (only the named subpath when the key has one). `deleteProject` removes every row of a tree.
+  - Appends to one key commit in call order, even when the SDK has several in flight (its contract): the store chains them per key, and a failed batch does not block the next.
+  - `pgtest.ts` grants the conductor role what Core's `GrantConductor` grants, and its server rejects plain TCP (`hostnossl … reject`), so the TLS test cannot pass by falling back.
 
 - [ ] **Step 1: Write failing tests:**
   - **Store semantics:** `append then load preserves order`; `re-append of the same uuid is a no-op`; `subpaths are isolated`; `load of an unknown key is null`.
