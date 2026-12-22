@@ -18,7 +18,7 @@
 
 **Tech Stack:**
 - **Go 1.26:** `net/http`, `pgx/v5` with `goose/v3` migrations, `coder/websocket`, `go-oidc/v3`, `x/oauth2`, `x/crypto` (chacha20poly1305, hkdf), `x/image`, `pdfcpu/pdfcpu` (page counts only, in a child process; S57d), with the EXIF orientation read in-house (goexif was dropped, S57a), `fsnotify`, `prometheus/client_golang`. TokenReview goes over plain `net/http`, with no client-go.
-- **Node 24 + TypeScript:** `@anthropic-ai/claude-agent-sdk` **0.3.303** and Claude Code CLI **2.1.303**, both pinned exactly. Also `@modelcontextprotocol/sdk`, `pg`, `ws`, `prom-client`, `pino`, `vitest`.
+- **Node 24 + TypeScript:** `@anthropic-ai/claude-agent-sdk` **0.3.303** and Claude Code CLI **2.1.303**, both pinned exactly. Also `@modelcontextprotocol/sdk`, `pg`, `ws`, `@prometheus-io/client` (prom-client's new name; prom-client itself is deprecated), `pino`, `vitest`.
 - **Web:** React 19, Vite, `@assistant-ui/react` **0.15.29**, `@assistant-ui/react-markdown`, Tailwind, `vite-plugin-pwa`, and shadcn run at an exact version.
 - **Services:**
   - agentgateway **v1.6.0** standalone (`ghcr.io/agentgateway/agentgateway:v1.6.0`);
@@ -1725,7 +1725,8 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
 ### Task 16: Conductor scaffold, plus the options, env and Postgres config builders (pure)
 
 **Files:**
-- Create: `conductor/{tsconfig.json,eslint.config.js}`, `conductor/src/{options.ts,env.ts,pgconfig.ts,site.ts,metrics.ts}`, `conductor/test/{options.test.ts,env.test.ts,pgconfig.test.ts,metrics.test.ts}`. There is no `tools.ts`, and `context.ts` belongs to Task 19b (S13).
+- Create: `conductor/tsconfig.json`, `conductor/src/{options.ts,env.ts,pgconfig.ts,site.ts,metrics.ts}`, `conductor/test/{options.test.ts,env.test.ts,pgconfig.test.ts,metrics.test.ts,fixtures.ts}`. There is no `tools.ts`, and `context.ts` belongs to Task 19b (S13).
+  - **No `eslint.config.js`:** typescript-eslint 8 supports TypeScript below 6.1 only, and the workspace is on TypeScript 7.0. The strict `tsc --noEmit` (`make lint`'s typecheck, with `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess`) is the conductor's lint until typescript-eslint supports TypeScript 7.
 - Modify: `conductor/package.json` (dependencies, and scripts `test` and `typecheck`: `tsc --noEmit`); `conductor/spike/sdk.spike.test.ts` (one S11 assertion: the deep-think request has no tools)
 
 **Interfaces:**
@@ -1734,7 +1735,7 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
   ```ts
   // metrics.ts (S3): every C7 conductor metric, created before Tasks 18, 19b and 19c use them
   export interface Metrics { hosts: Gauge<'state'>; cliRssBytes: Gauge; cliSpawns: Counter<'reason'>; mirrorErrors: Counter; webSearchDenied: Counter<'scope'>; webfetchDenied: Counter<'reason'>; subagentDenied: Counter; cliStderrBytes: Counter; thinkingDropped: Counter; registry: Registry }
-  export function createMetrics(): Metrics   // a fresh prom-client Registry per call (tests make their own)
+  export function createMetrics(): Metrics   // a fresh @prometheus-io/client Registry per call (tests make their own)
   export interface SiteConfig { gatewayBaseUrl: string; gatewayToken: string; workspace: 'interactive'|'ci'; httpsProxy: string; noProxy: string; cliPath: string; dataDir: string; tmpDir: string; extraCaCerts?: string }
   export function loadSite(env: NodeJS.ProcessEnv, workspace: 'interactive'|'ci'): SiteConfig   // C6; throws on an empty LUMA_GATEWAY_TOKEN, an empty LUMA_CLI_PATH, or a TMPDIR that is unset or outside LUMA_DATA_DIR (S34); tmpDir = env.TMPDIR
   export function pgConfigFromEnv(env: NodeJS.ProcessEnv): pg.PoolConfig  // never a connectionString; PGSSLMODE disable→false, require|prefer→{rejectUnauthorized:false}, verify-full→{rejectUnauthorized:true}
@@ -1768,13 +1769,20 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
     - `permissionMode: "default"`, `settingSources: []`, `strictMcpConfig: true`;
     - `mcpServers: { luma: { type: "http", url, headers: { Authorization: "Bearer <token>" } } }`, omitted when `mcp` is null.
   - **Settings (inline):** `settings: { switchModelsOnFlag: true, idleCompaction: false, ...(PRECOMPUTE_SETTING_EXISTS ? { precomputeCompactionEnabled: false } : {}) }`. Spike S7 found `PRECOMPUTE_SETTING_EXISTS = true`, so the key is passed.
-  - **Process:** `env`, `cwd: ${dataDir}/conv/${root_id}`, `pathToClaudeCodeExecutable: cliPath`, `stderr: (d) => deps.onStderr(d.length)`. CLI stderr is **never forwarded**, only counted.
+  - **Process:** `env`, `cwd: ${dataDir}/conv/${root_id}`, `pathToClaudeCodeExecutable: cliPath`, `stderr: (d) => deps.onStderr(Buffer.byteLength(d))` (bytes, for `cli_stderr_bytes_total`). CLI stderr is **never forwarded**, only counted.
     - `cliPath` is the **platform package's native `claude`** (`@anthropic-ai/claude-code-<platform>-<arch>/claude`; in the image `/opt/claude-cli/claude`), never `@anthropic-ai/claude-code/bin/claude.exe`, a stub because pnpm 10 skips its postinstall (S35). Tests resolve it as `conductor/spike/harness.ts`'s `cliPath()` does.
   - **Streaming and sessions:** `includePartialMessages: true`, `sessionStore`.
   - **Resume and fork:** `resume`, `forkSession`/`resumeSessionAt` from `spec.resume`, per `FORK_STRATEGY`.
   - **Subagents:** `agents: { "deep-think": { description, prompt, tools: [], model, effort } }`. **`tools: []` must mean no tools at all** (deep-think runs tool-less; Task 6 review). The SDK documents an omitted `tools` as "inherit the parent's", so this task proves `[]` against the real CLI: Spike S11's foreground run in `conductor/spike/sdk.spike.test.ts` (its `DEEP_THINK` already passes `tools: []`) gains the assertion that the `subagent`-class request carries no tools (`tools` absent or `[]`). If it fails (the CLI reads `[]` as inherit), deep-think's definition also sets `disallowedTools` to every name in the parent's `tools`, this task's options test pins that, and CLAUDE.md "Deviations" records it.
   - **Plumbing:** `hooks`, `abortController`.
 - **It never sets** `persistSession`, `continue`, `enableFileCheckpointing` or `extraArgs`.
+- **The builders refuse, rather than guess:**
+  - `buildEnv` refuses a spec whose `workspace` is not the site's: it would bill the other key class.
+  - It also refuses a person ref, root id, agent id, tier or source that is not a plain id (`[A-Za-z0-9_-]+`), because each one becomes a path segment or a header line.
+  - `loadSite` also refuses a `LUMA_CLI_PATH` that is relative or ends in `claude.exe` (S35).
+  - `buildQueryOptions` refuses an agent with `mcp` tools when `deps.mcp` is null, because the agent would lose its memory tools silently.
+  - It also refuses an effort the SDK does not know.
+  - It omits `agents` when the agent has no subagents.
 
 - [ ] **Step 1: Write failing tests**, with expected objects typed in the test:
   - `env has exactly the allowed keys`: `Object.keys(buildEnv(spec, site)).sort()` equals the literal list above.
@@ -1796,7 +1804,7 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
   - `loadSite refuses an empty gateway token`.
   - `every C7 conductor metric is registered`: the registry's metric names and label names equal a table typed from C7 in the test, `luma_conductor_thinking_dropped_total` included (S16 found `INPUT_TRANSFORMATIONS_VISIBLE`).
 - [ ] **Step 2: Run** `pnpm --filter conductor test -- options env pgconfig metrics`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Pin dependencies exactly: `@anthropic-ai/claude-agent-sdk` 0.3.303 and `@anthropic-ai/claude-code` 2.1.303 (both already pinned by Task 4), `@modelcontextprotocol/sdk`, `pg`, `ws`, `prom-client`, `pino`.
+- [ ] **Step 3: Implement.** Pin dependencies exactly: `@anthropic-ai/claude-agent-sdk` 0.3.303 and `@anthropic-ai/claude-code` 2.1.303 (both already pinned by Task 4), `@modelcontextprotocol/sdk` (1.32.1, the version the Agent SDK's peer already resolved), `pg`, `ws`, `@prometheus-io/client`, `pino`.
 - [ ] **Step 4: Run** the tests again, then `nix develop -c make lint check-versions sdk-spike`. Expected: PASS (`sdk-spike` carries the deep-think no-tools assertion).
 - [ ] **Step 5: Commit.** `git add conductor pnpm-lock.yaml CLAUDE.md && git commit -m "conductor: pinned SDK options, inline settings, explicit env, pg ssl config, C7 metrics"`
 

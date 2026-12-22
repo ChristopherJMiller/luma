@@ -755,6 +755,10 @@ describe('S11: errors, the subagent tool and model switches', () => {
     expect(fg.started.is_backgrounded).toBe(false)
     expect(fg.resultText.startsWith('[Subagent hand-back]')).toBe(true)
     expect(fg.rs.map(requestClass)).toEqual(['main', 'subagent', 'main'])
+    // Task 16: the definition's `tools: []` means no tools, not "inherit the
+    // parent's" (what an omitted `tools` means): deep-think runs tool-less.
+    const subagentRequest = fg.rs.find((r) => requestClass(r) === 'subagent')!
+    expect(subagentRequest.json.tools ?? []).toEqual([])
     expect(sdkMessages(fg.h, 'result')).toHaveLength(1)
   })
 
