@@ -664,6 +664,18 @@ export function decodeMe(raw: unknown): Me {
   return raw as Me
 }
 
+/** Decodes GET /v1/sessions/{root}/tree for the PWA; missing keys and wrong kinds throw, unknown keys are ignored (S37). */
+export function decodeTree(raw: unknown): Tree {
+  check(raw, obj(TREE_SHAPE), 'tree')
+  return raw as Tree
+}
+
+/** Decodes the answer to POST /v1/sessions/{id}/events: `{message?}`. */
+export function decodeSendResult(raw: unknown): SendResult {
+  check(raw, obj(SEND_RESULT_SHAPE), 'send result')
+  return raw as SendResult
+}
+
 /**
  * Decodes a REST error body (C1). The code is not checked against C3 here: a
  * newer Core may send one this build does not know (S37); the PWA decides.

@@ -5,7 +5,7 @@ Core serves the built files (`LUMA_WEB_DIR`, Task 15) under its CSP, so
 nothing here may need an inline script or another origin.
 
 ```sh
-pnpm --filter web test        # unit tests (node): api, service worker config, storage scan
+pnpm --filter web test        # unit tests (node): api, service worker config, storage scan, the chat runtime
 pnpm --filter web build       # dist/: the shell, sw.js, manifest.webmanifest, icons from public/icon.svg
 pnpm --filter web typecheck   # strict tsc, as make lint runs it
 ```
@@ -57,6 +57,14 @@ then `pnpm install` and `make check-versions`.
   `ApiError{status, code, copy}`: 401 is `unauthenticated`, a C3 code gets
   C3's copy, or Core's rendered message where that copy has placeholders
   (`test/api.test.ts`).
+- The chat runtime (`src/runtime/`, Task 21) reads a conversation's tree
+  once, then its active session's event stream from `last_event_ids`.
+  `reduce` applies each event exactly as Core's session actor does, and
+  ignores any event at or below its session's last id, so a reconnect's
+  replay is harmless (`test/reducer.test.ts`). The socket resumes after the
+  newest event it delivered, backing off 1 s to 30 s; 4401 goes to sign-in
+  (`test/socket.test.ts`). A send's `client_id` is made once and reused by
+  its retries (`test/send.test.ts`).
 - Only `luma.ui` (UI preferences, `src/app/prefs.ts`) goes into
   localStorage. A source scan fails on any other browser storage
   (`test/storage.test.ts`).

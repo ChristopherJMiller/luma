@@ -38,6 +38,8 @@ import {
   decodeLinkEvent,
   decodeLinkFrame,
   decodeMe,
+  decodeSendResult,
+  decodeTree,
 } from '../src/index'
 import type { RuntimeField } from '../src/index'
 
@@ -444,6 +446,26 @@ describe('decodeEvalSpec', () => {
     const bad = structuredClone(raw)
     bad.agent.limits.max_turns = '30'
     expect(() => decodeEvalSpec(bad)).toThrow(/max_turns: expected number/)
+  })
+})
+
+// The PWA reads its tree and send answers through these (Task 21).
+describe('decodeTree and decodeSendResult', () => {
+  it('tree.json, tree-empty.json and send-result.json decode unchanged', () => {
+    for (const f of ['tree.json', 'tree-empty.json']) {
+      const t = load('client', f)
+      expect(decodeTree(t)).toEqual(t)
+    }
+    const r = load('client', 'send-result.json')
+    expect(decodeSendResult(r)).toEqual(r)
+    expect(decodeSendResult({})).toEqual({})
+  })
+  it('a tree without last_event_ids, or a message without content, is rejected', () => {
+    const { last_event_ids: _l, ...noIds } = load('client', 'tree.json') as Record<string, unknown>
+    expect(() => decodeTree(noIds)).toThrow(/last_event_ids/)
+    const r = load('client', 'send-result.json') as { message: Record<string, unknown> }
+    const { content: _c, ...noContent } = r.message
+    expect(() => decodeSendResult({ message: noContent })).toThrow(/content/)
   })
 })
 

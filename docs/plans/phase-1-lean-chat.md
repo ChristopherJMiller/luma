@@ -2484,6 +2484,50 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** the tests again. Expected: PASS.
 - [ ] **Step 5: Commit.** `git add web/src/runtime web/test web/package.json pnpm-lock.yaml && git commit -m "web: external-store runtime over Core WS with replay-from-id"`
+- **Decided while building (the plan was silent):**
+  - **The reducer mirrors Core's session actor** (`core/internal/sessions/actor.go`), so a replay ends where a fresh tree read does:
+    - a delta appends to the last text part, or starts one;
+    - `tool.started` appends a tool part;
+    - `tool.finished` sets `is_error`, and replaces `summary` only when non-empty;
+    - `message.completed` replaces the message;
+    - an `error` event also marks the session's running assistant message as `error` with its code, as `markError` does.
+  - **`fromTree(t, rootId)`** takes the root id, because a `Tree` does not carry it.
+  - **`message.started`** has no parent id. Its parent is the session's newest user message.
+  - **`UiMessage`** is `Message` plus `finished` (tool ids). A stored tool part has no finished flag. Every tool of a message that is no longer running counts as finished, and so does each `tool.finished` seen. A running message read from a tree has finished the tools that some later part follows.
+  - **A gap for Task 24.** At `tool.finished`, a memory tool's stored `summary` becomes the result text (the conductor's `translate.ts`, kept by Core). After completion, or after a reload, the part no longer holds `{fact}`/`{text}`. The applied card needs another source, such as the write's `text` or a protocol field beside `summary`. Live, before completion, the reducer shows exactly what Core stores.
+  - **`convert.ts`** holds `toRepository` and `errorCopy`, so `reducer.ts` stays free of assistant-ui. In `convert`:
+    - a tool part becomes `args: {summary}`, plus `result: {summary, is_error}` and `isError` once finished;
+    - a file attachment's `data` is the relative URL, with `sourceType: 'url'`;
+    - an assistant message carries `metadata.custom {model, turnId, sessionId}`;
+    - an error message's status is `incomplete` with `errorCopy`.
+  - **`errorCopy(code, budget)`.** An event carries no rendered message, so the PWA fills `{resets_at, local date}` and `{pct}` from GET /v1/me's budget. It drops a sentence it cannot fill (no placeholder is ever shown). A code it does not know reads as `upstream_error`.
+  - **The budget** is read at load, after each `usage` event, and after a `budget_exhausted` error. The hook keeps it apart from the tree, because /v1/me may answer first.
+  - **`SessionSocket`:**
+    - gains `onEnd(why)`: `signed_out` (4401; the hook goes to `loginHref`), `gone` (4404) or `unreadable` (1011);
+    - reports states on change only, with none before the first open (the hook's `connecting`);
+    - resets its backoff after 5 s open;
+    - wakes on `online` or `visibilitychange` only while visible;
+    - skips an event type it cannot decode, but still advances `since` past it;
+    - builds its URL with `streamUrl(location, id, since)`.
+  - **`send.ts`** is a new file with its own test (`send.test.ts`):
+    - it retries 3 times (1, 2 and 4 s), only for `offline` or a 5xx without a C3 code;
+    - Core's own refusals are final;
+    - a failed send puts its text back in the composer and shows its copy.
+  - **`notices.ts`** (`notices.test.ts`) and `ThreadNotices` show text above the thread:
+    - "Reconnecting…" after 3 s;
+    - not_found copy for 4404 (Task 22 drops the thread from the list);
+    - the client's unknown copy for 1011;
+    - a failed request's copy;
+    - an error event, but only when no message shows it already.
+  - **`useLumaThread`** feeds `useExternalStoreRuntime<ThreadMessage>` a `messageRepository`, so there is no `convertMessage`. Its state goes out through the adapter's `extras` (`LumaThreadExtras`), read with `useAuiState((s) => s.thread.extras)`. Task 24 reads `pendingWrites` and `sessionOf` from there.
+  - **`@luma/protocol`** gains `decodeTree` and `decodeSendResult`.
+  - **`/c/:rootId`** renders `Chat` (the thread and its notices); Task 22 replaces it with the thread-list runtime. Until Task 22's regenerate-as-fork, the Refresh button has no handler.
+  - **Checked in a browser.** The built PWA ran in headless Chromium against a scratch mock of C1 (not committed), served under Core's CSP. It showed:
+    - a tree with an image and a PDF attachment;
+    - a streamed turn with a WebSearch;
+    - a forced drop that resumed at `since=18` after 1 s;
+    - a 409 that put the text back in the composer under the `busy` copy;
+    - no console errors and no CSP reports.
 
 ### Task 22: The thread list, the new-chat params store, and branches via fork
 
