@@ -184,9 +184,9 @@ function toolResults(content: unknown, c: TranslateCtx): LinkEvent[] {
     const isError = b.is_error === true
     part.is_error = isError
     if (MEMORY_TOOLS.has(part.name)) {
-      // S15: the memory card reads the exact Task 18 text; Core keeps it as the part's summary.
+      // S15: the memory card reads the exact Task 18 text; the part keeps it beside the fact as `result`.
       const summary = resultText(b.content)
-      part.summary = summary
+      part.result = summary
       out.push({ type: 'tool_finished', tool_use_id: b.tool_use_id, is_error: isError, summary })
     } else {
       out.push({ type: 'tool_finished', tool_use_id: b.tool_use_id, is_error: isError })

@@ -134,10 +134,10 @@ describe('translate', () => {
     const evs = run(fixture('tools-turn.json'), fresh())
     const finished = evs.find((e) => e.type === 'tool_finished' && e.tool_use_id === 'tu_m')
     expect(finished?.type === 'tool_finished' && finished.summary).toBe('Saved for review: the person will confirm it in Luma.')
-    // The stored part ends on the result text too, as Core's tool_finished handling leaves it.
+    // The stored part keeps the fact and carries the result text beside it, as Core's tool_finished handling does.
     const result = evs.at(-1)!
     expect(result.type === 'turn_result' && result.content).toEqual([
-      { type: 'tool', tool_use_id: 'tu_m', name: 'mcp__luma__remember', summary: 'Saved for review: the person will confirm it in Luma.', is_error: false },
+      { type: 'tool', tool_use_id: 'tu_m', name: 'mcp__luma__remember', summary: 'Likes kites.', result: 'Saved for review: the person will confirm it in Luma.', is_error: false },
       { type: 'tool', tool_use_id: 'tu_f', name: 'WebFetch', summary: 'https://example.com/kites?page=2', is_error: true },
       { type: 'tool', tool_use_id: 'tu_s', name: 'deep-think', summary: 'thinking', is_error: false },
       { type: 'text', text: 'Done.' },

@@ -575,8 +575,9 @@ func (a *actor) toolFinished(ctx context.Context, e protocol.LinkToolFinished) {
 	for i := range m.Content {
 		if p := &m.Content[i]; p.Type == "tool" && p.ToolUseID == e.ToolUseID {
 			p.IsError = e.IsError
+			// The part keeps what the tool was called with; the result text goes beside it.
 			if e.Summary != "" {
-				p.Summary = e.Summary
+				p.Result = e.Summary
 			}
 		}
 	}

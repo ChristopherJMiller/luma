@@ -140,7 +140,7 @@ export function reduce(s: TreeState, e: LumaEvent): TreeState {
       return update(n, e.message_id, (m) => ({
         ...m,
         content: m.content.map((p) =>
-          p.type === 'tool' && p.tool_use_id === e.tool_use_id ? { ...p, is_error: e.is_error, summary: e.summary !== '' ? e.summary : p.summary } : p,
+          p.type === 'tool' && p.tool_use_id === e.tool_use_id ? { ...p, is_error: e.is_error, ...(e.summary !== '' ? { result: e.summary } : {}) } : p,
         ),
         finished: m.finished.includes(e.tool_use_id) ? m.finished : [...m.finished, e.tool_use_id],
       }))

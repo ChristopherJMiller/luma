@@ -21,6 +21,23 @@ describe('reducer', () => {
     expect(once.lastEventId).toEqual({ [ROOT]: 50 })
   })
 
+  it('a memory tool keeps its fact; the result text goes beside it', () => {
+    const s = apply(
+      fresh(),
+      numbered([
+        { type: 'message.started', message_id: 'msg_asst000001', model: 'claude-haiku-5-5' },
+        { type: 'tool.started', message_id: 'msg_asst000001', tool_use_id: 'toolu_01', name: 'mcp__luma__remember', summary: 'Likes kites.' },
+        { type: 'tool.finished', message_id: 'msg_asst000001', tool_use_id: 'toolu_01', is_error: false, summary: 'Saved.' },
+        { type: 'tool.started', message_id: 'msg_asst000001', tool_use_id: 'toolu_02', name: 'WebSearch', summary: 'kite wind' },
+        { type: 'tool.finished', message_id: 'msg_asst000001', tool_use_id: 'toolu_02', is_error: false, summary: '' },
+      ]),
+    )
+    expect(s.messages.msg_asst000001?.content).toEqual([
+      { type: 'tool', tool_use_id: 'toolu_01', name: 'mcp__luma__remember', summary: 'Likes kites.', result: 'Saved.', is_error: false },
+      { type: 'tool', tool_use_id: 'toolu_02', name: 'WebSearch', summary: 'kite wind', is_error: false },
+    ])
+  })
+
   it('message.started, deltas and completed produce one assistant message', () => {
     const turn = wholeTurn()
     // Through the last delta (event 44): one user and one running assistant message.

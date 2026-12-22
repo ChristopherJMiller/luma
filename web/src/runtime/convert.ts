@@ -5,6 +5,14 @@ import type { TreeState, UiMessage } from './reducer'
 /** Where Core serves an attachment's bytes (C1, owner only). */
 export const attachmentUrl = (id: string) => `/v1/attachments/${encodeURIComponent(id)}`
 
+/** A finished tool call's result: its result text when the tool has one (memory tools), and whether it failed. */
+export interface ToolResult {
+  readonly text?: string
+  readonly is_error: boolean
+}
+
+const toolResult = (p: { result?: string; is_error: boolean }): ToolResult => (p.result !== undefined ? { text: p.result, is_error: p.is_error } : { is_error: p.is_error })
+
 const PLACEHOLDER = /\{[^}]+\}/
 const FALLBACK = ERROR_COPY.upstream_error
 
@@ -46,8 +54,9 @@ function status(m: UiMessage, budget: BudgetStatus | null): Like['status'] {
 /**
  * A stored message as assistant-ui's ThreadMessageLike (C2, S15):
  * - text parts as text;
- * - tool parts as tool calls with `args: {summary}`; a finished one also has
- *   `result: {summary, is_error}` (Task 24's cards read both);
+ * - tool parts as tool calls with `args: {summary}` (what the tool was
+ *   called with); a finished one also has `result: ToolResult` (Task 24's
+ *   cards read both);
  * - a user message's attachment parts as attachments: images as `image`
  *   parts at `/v1/attachments/<id>`, everything else as `file` parts named
  *   by their filename.
@@ -64,7 +73,7 @@ export function convert(m: UiMessage, budget: BudgetStatus | null): Like {
         toolCallId: p.tool_use_id,
         toolName: p.name,
         args: { summary: p.summary },
-        ...(done ? { result: { summary: p.summary, is_error: p.is_error }, isError: p.is_error } : {}),
+        ...(done ? { result: toolResult(p), isError: p.is_error } : {}),
       })
     } else {
       const url = attachmentUrl(p.id)

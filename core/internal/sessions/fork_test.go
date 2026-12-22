@@ -585,6 +585,40 @@ func TestTreeReturnsAllBranchesWithParents(t *testing.T) {
 	}
 }
 
+// A memory tool's part keeps the fact it was called with, and its result text
+// goes beside it (S15): the card shows both, during the turn and after a
+// reload. A tool without result text keeps no result.
+func TestToolFinishedKeepsSummaryBesideResult(t *testing.T) {
+	h := newHarness(t)
+	r := h.newSession(family)
+	h.send(family, r.ID, "remember kites")
+	h.link(r.ID, protocol.LinkMessageStarted{Model: haiku},
+		protocol.LinkToolStarted{ToolUseID: "tu1", Name: "mcp__luma__remember", Summary: "Likes kites."},
+		protocol.LinkToolFinished{ToolUseID: "tu1", Summary: "Saved."},
+		protocol.LinkToolStarted{ToolUseID: "tu2", Name: "WebFetch", Summary: "https://example.test/kites"},
+		protocol.LinkToolFinished{ToolUseID: "tu2", IsError: true})
+	tree := h.tree(family, r.ID)
+	if len(tree.Messages) != 2 {
+		t.Fatalf("tree has %d messages, want 2", len(tree.Messages))
+	}
+	want := []protocol.MessagePart{
+		{Type: "tool", ToolUseID: "tu1", Name: "mcp__luma__remember", Summary: "Likes kites.", Result: "Saved."},
+		{Type: "tool", ToolUseID: "tu2", Name: "WebFetch", Summary: "https://example.test/kites", IsError: true},
+	}
+	if got := tree.Messages[1].Message.Content; !reflect.DeepEqual(got, want) {
+		t.Fatalf("running message content = %+v, want %+v", got, want)
+	}
+	raw, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wire = `[{"type":"tool","tool_use_id":"tu1","name":"mcp__luma__remember","summary":"Likes kites.","result":"Saved.","is_error":false},` +
+		`{"type":"tool","tool_use_id":"tu2","name":"WebFetch","summary":"https://example.test/kites","is_error":true}]`
+	if string(raw) != wire {
+		t.Fatalf("wire = %s, want %s", raw, wire)
+	}
+}
+
 // A running turn's assistant message is in the tree as the actor holds it,
 // and last_event_ids is the event that state ends at: a stream opened since
 // it replays exactly what the tree does not show. The tree is a copy.

@@ -83,7 +83,7 @@ describe('ConversationHost', { timeout: 120_000 }, () => {
     const finished = events.find((e) => e.type === 'tool_finished')
     expect(finished).toEqual({ type: 'tool_finished', tool_use_id: expect.stringMatching(/^toolu_fake_/), is_error: false, summary: 'Saved.' })
     expect(result.content).toEqual([
-      { type: 'tool', tool_use_id: (finished as { tool_use_id: string }).tool_use_id, name: 'mcp__luma__remember', summary: 'Saved.', is_error: false },
+      { type: 'tool', tool_use_id: (finished as { tool_use_id: string }).tool_use_id, name: 'mcp__luma__remember', summary: 'Likes kites.', result: 'Saved.', is_error: false },
       { type: 'text', text: 'Saved it.' },
     ])
     // The model saw the same text as its tool result.

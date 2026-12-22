@@ -335,7 +335,7 @@ The tasks refer to these by name. Each is defined once, here. Task 4 Step 5 may 
 **Tool summaries** carry:
 - the WebSearch query;
 - the **full WebFetch URL** (≤ 2048 chars; the UI truncates and expands it);
-- for `mcp__luma__remember`/`forget`: `tool.started.summary` is the fact or text, and `tool.finished.summary` is the **exact Task 18 tool-result text** (S15);
+- for `mcp__luma__remember`/`forget`: `tool.started.summary` is the fact or text, and `tool.finished.summary` is the **exact Task 18 tool-result text** (S15). The tool part keeps the started summary as `summary` and stores the finished one beside it as `result`, so a card has both after the turn and after a reload;
 - `"thinking"` for deep-think. Its tool part's `name` is the `subagent_type`, `deep-think`, never `SUBAGENT_TOOL` (S13).
 
 Summaries live only in the owner's event log. Logs and metrics get the tool name, plus the host for WebFetch.
@@ -388,7 +388,7 @@ A `turn_result` that arrives in time ends the turn normally and cancels both. Af
 **Usage types:**
 - `TurnUsage = {models:{[model]:{input,output,cache_read,cache_creation,web_search_requests,cost_usd}}, cost_usd}` is a per-turn **delta**.
 - `Totals` has the same shape, as running totals.
-- `MessagePart = {type:"text",text} | {type:"tool",tool_use_id,name,summary,is_error} | {type:"attachment",id,media_type,filename}`. The attachment part appears only in user messages: Core writes one per bound attachment (S15).
+- `MessagePart = {type:"text",text} | {type:"tool",tool_use_id,name,summary,result?,is_error} | {type:"attachment",id,media_type,filename}`. The attachment part appears only in user messages: Core writes one per bound attachment (S15). A tool part's `summary` is what it was called with (`tool.started`), and `result` is its result text (`tool.finished`), present for memory tools only (added during Task 24).
 
 **HostSpec:**
 ```
@@ -2018,7 +2018,7 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
     - A result's totals become the next baseline.
     - The SDK `modelUsage` mapping is `usage.ts`'s `modelUsageFrom`, which `totalsFromEntries` shares.
   - **Tool parts:**
-    - A memory tool's part ends with the result text as its summary, which is how Core stores it on `tool_finished`.
+    - A memory tool's part keeps the fact as its summary and carries the result text as `result`, which is how Core stores it on `tool_finished` (changed during Task 24; first built as a summary that ended on the result text).
     - Every summary is cut at 2048 code points.
   - **Model comparison:** two names are the same model when they are equal, or when one is the other plus `-YYYYMMDD`.
   - **Shown later, by 19b's real-CLI tests:**
@@ -2488,15 +2488,15 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
   - **The reducer mirrors Core's session actor** (`core/internal/sessions/actor.go`), so a replay ends where a fresh tree read does:
     - a delta appends to the last text part, or starts one;
     - `tool.started` appends a tool part;
-    - `tool.finished` sets `is_error`, and replaces `summary` only when non-empty;
+    - `tool.finished` sets `is_error`, and a non-empty summary becomes the part's `result` (changed during Task 24; first built as replacing `summary`);
     - `message.completed` replaces the message;
     - an `error` event also marks the session's running assistant message as `error` with its code, as `markError` does.
   - **`fromTree(t, rootId)`** takes the root id, because a `Tree` does not carry it.
   - **`message.started`** has no parent id. Its parent is the session's newest user message.
   - **`UiMessage`** is `Message` plus `finished` (tool ids). A stored tool part has no finished flag. Every tool of a message that is no longer running counts as finished, and so does each `tool.finished` seen. A running message read from a tree has finished the tools that some later part follows.
-  - **A gap for Task 24.** At `tool.finished`, a memory tool's stored `summary` becomes the result text (the conductor's `translate.ts`, kept by Core). After completion, or after a reload, the part no longer holds `{fact}`/`{text}`. The applied card needs another source, such as the write's `text` or a protocol field beside `summary`. Live, before completion, the reducer shows exactly what Core stores.
+  - **A gap for Task 24, since closed.** At `tool.finished`, a memory tool's stored `summary` became the result text, so after completion, or after a reload, the part no longer held `{fact}`/`{text}`. Task 24 closed it with a protocol field beside `summary`: the part's `result` (see Task 24's notes).
   - **`convert.ts`** holds `toRepository` and `errorCopy`, so `reducer.ts` stays free of assistant-ui. In `convert`:
-    - a tool part becomes `args: {summary}`, plus `result: {summary, is_error}` and `isError` once finished;
+    - a tool part becomes `args: {summary}`, plus `result` and `isError` once finished. `result` was `{summary, is_error}`; since Task 24 it is `ToolResult {text?, is_error}`, with `text` being the part's `result`;
     - a file attachment's `data` is the relative URL, with `sourceType: 'url'`;
     - an assistant message carries `metadata.custom {model, turnId, sessionId}`;
     - an error message's status is `incomplete` with `errorCopy`.
@@ -2673,8 +2673,8 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
     - `mcp__luma__remember`: applied → "Remembered: {fact}"; pending → "Luma wants to remember: {fact}", with **Keep** and **Discard** (`/v1/memory/writes/{id}/accept|reject`).
     - `mcp__luma__forget`: applied → "Forgot {n} item(s)"; pending → "Luma wants to forget: {text}", with **Keep** (applies the removal) and **Discard**.
     - **Where the memory card's data comes from (S15):**
-      - `{fact}`/`{text}` is the tool part's `tool.started` summary;
-      - the state comes from the `tool.finished` summary, which is Task 18's exact result text: `"Saved."` → applied; `"Saved for review: the person will confirm it in Luma."` → pending; `"Removed: <n> item(s)."` → applied, with `{n}` parsed by `^Removed: (\d+) item\(s\)\.$`; `"Held for review: the person will confirm the removal in Luma."` → pending; any other text (disabled, full or rejected copy) is shown as-is;
+      - `{fact}`/`{text}` is the tool part's `summary` (the `tool.started` summary);
+      - the state comes from the part's `result` (the `tool.finished` summary), which is Task 18's exact result text: `"Saved."` → applied; `"Saved for review: the person will confirm it in Luma."` → pending; `"Removed: <n> item(s)."` → applied, with `{n}` parsed by `^Removed: (\d+) item\(s\)\.$`; `"Held for review: the person will confirm the removal in Luma."` → pending; any other text (disabled, full or rejected copy) is shown as-is;
       - the Keep/Discard write id is the `TreeState.pendingWrites` entry with the same `(session_id, turn_id, op, text)`, from the message's `sessionOf` and `turn_id`. No match (already decided) → no buttons.
     - `deep-think` (the tool part's `toolName`, set by the conductor, S13) → "Thought it through".
   - **Markdown** (`Markdown.tsx`, `@assistant-ui/react-markdown`):
@@ -2709,6 +2709,18 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** the tests again. Expected: PASS.
 - [ ] **Step 5: Commit.** `git add web pnpm-lock.yaml && git commit -m "web: tool cards, memory confirmations, inert markdown, profile editor, disclosures"`
+- **Decided while building (the plan was silent):**
+  - **The tool part gains `result` (C1), closing Task 21's gap.** Core and the conductor stored a memory tool's result text over its `summary`. After the turn, or after a reload, the applied card ("Remembered: {fact}") had no fact to show.
+    - The write's `text` could not replace it: the tree returns pending writes only, and a disabled or full memory has no write at all.
+    - So the part keeps `summary` (what the tool was called with), and the finished text goes beside it as `result`. It is optional, and only memory tools have one.
+    - C1's `tool.finished` and C2's `tool_finished` keep their shape; only where the text is stored changed.
+    - Every layer has a test:
+      - Core's actor: `TestToolFinishedKeepsSummaryBesideResult`, wire bytes included;
+      - the conductor: `translate.test.ts`, and the real-CLI `host.int.test.ts`;
+      - the web reducer and `convert`;
+      - a fixture: `event-message-completed.json`, round-tripped in Go and TS.
+    - `convert` turns a finished tool into `result: ToolResult {text?, is_error}`.
+    - It landed as its own commit before the cards.
 
 ### Stage 1D gate
 

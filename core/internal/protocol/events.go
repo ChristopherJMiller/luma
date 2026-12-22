@@ -23,7 +23,8 @@ type MessagePart struct {
 
 	ToolUseID string `json:"tool_use_id,omitempty"` // tool
 	Name      string `json:"name,omitempty"`        // tool
-	Summary   string `json:"summary,omitempty"`     // tool
+	Summary   string `json:"summary,omitempty"`     // tool: what it was called with (tool.started)
+	Result    string `json:"result,omitempty"`      // tool: its result text (tool.finished), memory tools only
 	IsError   bool   `json:"is_error,omitempty"`    // tool
 
 	ID        string `json:"id,omitempty"`         // attachment
@@ -32,7 +33,8 @@ type MessagePart struct {
 }
 
 // MarshalJSON writes exactly the fields of the part's type, so a `false`
-// is_error and an empty summary stay on the wire.
+// is_error and an empty summary stay on the wire; a tool's result only when
+// it has one.
 func (p MessagePart) MarshalJSON() ([]byte, error) {
 	switch p.Type {
 	case "text":
@@ -46,8 +48,9 @@ func (p MessagePart) MarshalJSON() ([]byte, error) {
 			ToolUseID string `json:"tool_use_id"`
 			Name      string `json:"name"`
 			Summary   string `json:"summary"`
+			Result    string `json:"result,omitempty"`
 			IsError   bool   `json:"is_error"`
-		}{p.Type, p.ToolUseID, p.Name, p.Summary, p.IsError})
+		}{p.Type, p.ToolUseID, p.Name, p.Summary, p.Result, p.IsError})
 	case "attachment":
 		return json.Marshal(struct {
 			Type      string `json:"type"`
@@ -304,7 +307,8 @@ type ToolStarted struct {
 	Summary   string `json:"summary"`
 }
 
-// ToolFinished is `tool.finished`.
+// ToolFinished is `tool.finished`. Summary is the tool's result text
+// (memory tools; empty otherwise), which the part keeps as its Result.
 type ToolFinished struct {
 	MessageID string `json:"message_id"`
 	ToolUseID string `json:"tool_use_id"`

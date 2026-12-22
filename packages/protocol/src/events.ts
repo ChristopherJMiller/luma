@@ -13,7 +13,11 @@ export type SessionStatusValue = 'running' | 'idle' | 'requires_action' | 'error
  */
 export type MessagePart =
   | { type: 'text'; text: string }
-  | { type: 'tool'; tool_use_id: string; name: string; summary: string; is_error: boolean }
+  /**
+   * `summary` is what the tool was called with (`tool.started`); `result`
+   * is its result text (`tool.finished`), for memory tools only.
+   */
+  | { type: 'tool'; tool_use_id: string; name: string; summary: string; result?: string; is_error: boolean }
   | { type: 'attachment'; id: string; media_type: string; filename: string }
 
 /** Mirrors C4 `messages`. */

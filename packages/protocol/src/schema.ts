@@ -115,6 +115,7 @@ const TOOL_PART = {
   tool_use_id: str,
   name: str,
   summary: str,
+  result: optional(str),
   is_error: bool,
 } satisfies Spec<Of<MessagePart, 'tool'>>
 const ATTACHMENT_PART = {

@@ -53,9 +53,10 @@ describe('convert', () => {
             { type: 'tool', tool_use_id: 'toolu_01', name: 'WebSearch', summary: 'green tea', is_error: false },
             { type: 'tool', tool_use_id: 'toolu_02', name: 'WebFetch', summary: 'https://example.com/tea', is_error: true },
             { type: 'tool', tool_use_id: 'toolu_03', name: 'mcp__luma__remember', summary: 'Likes green tea', is_error: false },
+            { type: 'tool', tool_use_id: 'toolu_04', name: 'mcp__luma__forget', summary: 'tea', result: 'Removed: 2 item(s).', is_error: false },
           ],
         }),
-        ['toolu_01', 'toolu_02'],
+        ['toolu_01', 'toolu_02', 'toolu_04'],
       ),
       null,
     )
@@ -66,10 +67,12 @@ describe('convert', () => {
       status: { type: 'running' },
       content: [
         { type: 'text', text: 'Let me look.' },
-        { type: 'tool-call', toolCallId: 'toolu_01', toolName: 'WebSearch', args: { summary: 'green tea' }, result: { summary: 'green tea', is_error: false }, isError: false },
-        { type: 'tool-call', toolCallId: 'toolu_02', toolName: 'WebFetch', args: { summary: 'https://example.com/tea' }, result: { summary: 'https://example.com/tea', is_error: true }, isError: true },
+        { type: 'tool-call', toolCallId: 'toolu_01', toolName: 'WebSearch', args: { summary: 'green tea' }, result: { is_error: false }, isError: false },
+        { type: 'tool-call', toolCallId: 'toolu_02', toolName: 'WebFetch', args: { summary: 'https://example.com/tea' }, result: { is_error: true }, isError: true },
         // Not finished yet: no result, so it shows as running.
         { type: 'tool-call', toolCallId: 'toolu_03', toolName: 'mcp__luma__remember', args: { summary: 'Likes green tea' } },
+        // A memory tool keeps what it was called with, and its result text beside it.
+        { type: 'tool-call', toolCallId: 'toolu_04', toolName: 'mcp__luma__forget', args: { summary: 'tea' }, result: { text: 'Removed: 2 item(s).', is_error: false }, isError: false },
       ],
       metadata: { custom: { model: 'claude-haiku-5-5', turnId: 'turn_0000000001', sessionId: ROOT } },
     })
