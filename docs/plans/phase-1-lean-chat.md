@@ -2566,6 +2566,35 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
 - [ ] **Step 3: Implement** with the shadcn `thread-list` and `thread` components, plus `BranchPickerPrimitive`.
 - [ ] **Step 4: Run** the tests again. Expected: PASS.
 - [ ] **Step 5: Commit.** `git add web pnpm-lock.yaml && git commit -m "web: history list, new-chat tier and incognito, edit/regenerate as forks"`
+- **Decided while building (the plan was silent):**
+  - **`useLumaThread(rootId | undefined, {initialize, onGone})`.** A new chat has no root until its first message:
+    - the hook creates the session through the list item's `initialize()`, holds an empty tree for it, then sends;
+    - a tree already held for a root is never replaced by a later read of it, because its stream keeps it current. This closes the race where the list reports the new id while events are already arriving.
+  - **`useLumaRuntime`** lives in its own `useLumaRuntime.ts`, so `threadList.ts` tests run without React. URL sync uses the runtime's controlled `threadId`/`onThreadIdChange` pair (`routes.ts`: `/c/<root>`, and `/` for a new chat).
+  - **`list` asks for `archived=true`.** That returns every root, each with `archived_at`, which sets its status, so the list's Archived section has them. With `archived=false`, an archived chat would vanish with no way back.
+  - **`delete` resolves on a 404:** gone is gone. A 4404 on the stream calls the item's own delete, which the adapter accepts as that 404, and so drops the chat from the list.
+  - **`generateTitle` streams Core's title** (P7: the first 60 characters, no model call) with `createAssistantStream`. The plan's empty stream left every new chat as "New Thread" until a reload. `assistant-stream` 0.3.64, already resolved under assistant-ui, is now an exact direct dependency.
+  - **Incognito:**
+    - `initialize` resets it only after Core created the session; a refused create (503, 402) keeps the choice for the retry and shows its copy;
+    - `NewChatMenu` sits in the composer's `ComposerExtra` slot and shows only while the thread has neither a session nor messages;
+    - the tier goes into `luma.ui`, and `writePrefs` now merges into what is stored.
+  - **Forks:**
+    - `editAsFork` and `regenerateAsFork` return the stored message; adding it moves the head, and so the stream, to the fork;
+    - each forks from the session that holds the fork point;
+    - regenerate resends the user message's attachments, and an edit sends its own attachments' ids;
+    - because P4 resends M unchanged, a regenerate is a new branch of the user message, so the branch picker shows on the user message.
+  - **`setMessages`** (a branch switch) runs `switchBranch`: the head becomes the last visible id the tree holds.
+  - **`Shell.tsx`** shows the history list beside the chat; below `md`, a menu button opens it. The person's name links to `/profile`.
+  - **`@luma/protocol`** gains `decodeSession` and `decodeSessionList`.
+  - **New test files:** `routes.test.ts`; `storage-stub.ts` (an in-memory localStorage).
+  - **Checked in a browser.** The built PWA ran in headless Chromium against a multi-session scratch mock of C1 (not committed), served under Core's CSP. It showed:
+    - `/` is a new chat on Fast; Smart and Incognito are sent in the create (`{"tier":"smart","incognito":true}`), and the menu goes away after the first send;
+    - the URL moves to `/c/<root>`, and Core's title appears in the list;
+    - an edit forks at the user message (branch 2 / 2) and its stream follows the fork;
+    - Previous returns to 1 / 2, reopening the root's stream at its last id;
+    - a regenerate forks again (3 / 3);
+    - a conversation opens from the list, and a reload follows Core's head session;
+    - a tree deleted elsewhere (4404) leaves the list, and the URL returns to `/`.
 
 ### Task 23: Attachments UI (image, camera, PDF)
 

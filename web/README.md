@@ -65,6 +65,12 @@ then `pnpm install` and `make check-versions`.
   newest event it delivered, backing off 1 s to 30 s; 4401 goes to sign-in
   (`test/socket.test.ts`). A send's `client_id` is made once and reused by
   its retries (`test/send.test.ts`).
+- The history list (Task 22) is assistant-ui's remote thread list over
+  C1's roots. A new chat creates its session on the first message with
+  the chosen tier (Fast or Smart; never deep) and Incognito, which resets
+  after each new chat (`test/newChatParams.test.ts`). Edit and regenerate
+  fork at the user message (P4); a branch switch moves the active session
+  (`test/branches.test.ts`).
 - Only `luma.ui` (UI preferences, `src/app/prefs.ts`) goes into
   localStorage. A source scan fails on any other browser storage
   (`test/storage.test.ts`).

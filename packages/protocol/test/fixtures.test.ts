@@ -39,6 +39,8 @@ import {
   decodeLinkFrame,
   decodeMe,
   decodeSendResult,
+  decodeSession,
+  decodeSessionList,
   decodeTree,
 } from '../src/index'
 import type { RuntimeField } from '../src/index'
@@ -466,6 +468,21 @@ describe('decodeTree and decodeSendResult', () => {
     const r = load('client', 'send-result.json') as { message: Record<string, unknown> }
     const { content: _c, ...noContent } = r.message
     expect(() => decodeSendResult({ message: noContent })).toThrow(/content/)
+  })
+})
+
+// The PWA's thread list reads sessions through these (Task 22).
+describe('decodeSession and decodeSessionList', () => {
+  it('session.json and session-list.json decode unchanged', () => {
+    const s = load('client', 'session.json')
+    expect(decodeSession(s)).toEqual(s)
+    const l = load('client', 'session-list.json')
+    expect(decodeSessionList(l)).toEqual(l)
+  })
+  it('a session without archived_at, or a list without sessions, is rejected', () => {
+    const { archived_at: _a, ...noArchived } = load('client', 'session.json') as Record<string, unknown>
+    expect(() => decodeSession(noArchived)).toThrow(/archived_at/)
+    expect(() => decodeSessionList({ next: 'x' })).toThrow(/sessions/)
   })
 })
 

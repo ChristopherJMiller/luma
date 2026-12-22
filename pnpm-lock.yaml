@@ -80,6 +80,9 @@ importers:
       '@luma/protocol':
         specifier: workspace:*
         version: link:../packages/protocol
+      assistant-stream:
+        specifier: 0.3.64
+        version: 0.3.64
       class-variance-authority:
         specifier: 0.7.1
         version: 0.7.1

@@ -15,6 +15,7 @@
     "@assistant-ui/react-markdown": "0.14.23",
     "@fontsource-variable/geist": "5.3.1",
     "@luma/protocol": "workspace:*",
+    "assistant-stream": "0.3.64",
     "class-variance-authority": "0.7.1",
     "cn": "0.5.2",
     "lucide-react": "1.95.0",

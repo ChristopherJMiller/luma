@@ -670,6 +670,18 @@ export function decodeTree(raw: unknown): Tree {
   return raw as Tree
 }
 
+/** Decodes a Session (POST /v1/sessions, /fork, GET or PATCH /v1/sessions/{id}, archive); unknown keys are ignored (S37). */
+export function decodeSession(raw: unknown): Session {
+  check(raw, obj(SESSION_SHAPE), 'session')
+  return raw as Session
+}
+
+/** Decodes a page of GET /v1/sessions. */
+export function decodeSessionList(raw: unknown): SessionList {
+  check(raw, obj(SESSION_LIST_SHAPE), 'session list')
+  return raw as SessionList
+}
+
 /** Decodes the answer to POST /v1/sessions/{id}/events: `{message?}`. */
 export function decodeSendResult(raw: unknown): SendResult {
   check(raw, obj(SEND_RESULT_SHAPE), 'send result')

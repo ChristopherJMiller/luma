@@ -1,4 +1,5 @@
-import type { Event as LumaEvent, MemoryWrite, Message, Tree } from '@luma/protocol'
+import type { Event as LumaEvent, MemoryWrite, Message, Session, Tree } from '@luma/protocol'
+import { vi } from 'vitest'
 
 /** Synthetic C1 events and trees for the runtime tests. Ids follow Core's prefixes; nothing here is real data. */
 export const ROOT = 'ses_root0000000001'
@@ -93,4 +94,46 @@ export function wholeTurn(): LumaEvent[] {
     { type: 'memory.write', write: write('mw_0000000001', 'pending') },
     { type: 'session.status', status: 'idle' },
   ])
+}
+
+export function session(id: string, o: Partial<Session> = {}): Session {
+  return {
+    id,
+    root_id: id,
+    parent_id: null,
+    fork_at_message_id: null,
+    agent_id: 'luma',
+    agent_version: 'sha256:0000000000000000',
+    title: '',
+    tier: 'fast',
+    model: 'claude-haiku-5-5',
+    effort: 'low',
+    incognito: false,
+    workspace: 'none',
+    source: 'web',
+    status: 'idle',
+    tainted: false,
+    archived_at: null,
+    created_at: T0,
+    updated_at: T0,
+    last_activity_at: T0,
+    ...o,
+  }
+}
+
+/** A fetch stub: each call takes the next answer and is recorded with its parsed body. */
+export interface Call {
+  url: string
+  method: string
+  body: unknown
+}
+export function fetchStub(answers: { status: number; body?: unknown }[]): Call[] {
+  const calls: Call[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+    calls.push({ url, method: init.method ?? 'GET', body: init.body === undefined ? undefined : JSON.parse(String(init.body)) })
+    const a = answers.shift()
+    if (a === undefined) throw new Error(`no answer left for ${url}`)
+    return new Response(a.status === 204 || a.body === undefined ? null : JSON.stringify(a.body), { status: a.status, headers: { 'content-type': 'application/json' } })
+  })
+  return calls
 }
