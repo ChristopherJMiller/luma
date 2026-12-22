@@ -1986,6 +1986,44 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
     - emits `model_switched` once when `MODEL_SWITCH_SIGNAL === 'assistantModelField'` and `message.model` differs from the session's (the PostModelSwitch fallback). The API may answer an alias with its dated snapshot id; the live spike decides how the comparison allows for that.
   - `system/compact_boundary` → `pendingExclusion = 'post_compaction'`.
   - The result → `turn_result{sdk_uuid: lastMainUuid, …}`, after a `flush()`.
+- **Decided while building (the plan was silent):**
+  - **The context:**
+    - `TranslateCtx` drops `firstMainPending`, because `pendingExclusion` carries `first`.
+    - It adds:
+      - `baseline`: the totals the next result is measured from;
+      - `model`: the model replies are compared with, starting at `spec.model`;
+      - `content`: the turn's parts;
+      - `sdkError`: the turn's last assistant `error`;
+      - `interrupted`: set by the host;
+      - `thinkingDropped`: a running count. The host adds its increases to the metric (19b).
+    - `newTranslateCtx(spec, baseline)` creates it, with the baseline from `totalsFromEntries`.
+    - `beginTurn(c, exclusion)` resets the turn's fields. It keeps a pending exclusion unless the new one replaces it. A turn that failed before any main request therefore leaves `first` for the next turn, and so does a compaction that ended a turn.
+  - **The host's emitter:** `coalescedEmitter` coalesces `text_delta` and flushes before any other event. A `turn_result` therefore never overtakes its last delta.
+  - **The CLI's own error entries:** a 429, 529 or limit error is written by the CLI as an assistant entry whose model is `<synthetic>`. Spike S11 now pins that model.
+    - Such an entry is no request: it gets no `message_started`, usage or `model_switched`, it is no fork point, and it adds no content.
+    - A turn with no main-loop entry sends `sdk_uuid: ""`, and Core looks further back for the fork point.
+  - **Errors:**
+    - The error is sent at the result, at most one per turn, and none for an interrupted turn. It is built from `is_error` or the subtype, `api_error_status`, the result text and `sdkError`.
+    - `mapError` applies these rules in order:
+      1. the binding text;
+      2. 429 or `rate_limit`;
+      3. 529 or `overloaded`;
+      4. "API usage limits" in the text, or `billing_error` → `budget_exhausted`, not retryable;
+      5. `error_max_turns` → `upstream_error`, not retryable;
+      6. anything else → `upstream_error`, retryable.
+    - The binding text is read once, when the module loads, from `protocol/fixtures/binding-error.txt`, resolved relative to the compiled module. Task 25 ships the file at that path, and its entrypoint tests show it loads.
+  - **Usage:**
+    - Each field is clamped at 0, and costs are rounded to 1e-9 USD.
+    - A model with nothing new is left out.
+    - A result's totals become the next baseline.
+    - The SDK `modelUsage` mapping is `usage.ts`'s `modelUsageFrom`, which `totalsFromEntries` shares.
+  - **Tool parts:**
+    - A memory tool's part ends with the result text as its summary, which is how Core stores it on `tool_finished`.
+    - Every summary is cut at 2048 code points.
+  - **Model comparison:** two names are the same model when they are equal, or when one is the other plus `-YYYYMMDD`.
+  - **Not shown offline here** (19b's real-CLI tests should assert them):
+    - the memory `tool_result` text as the CLI hands it over from MCP;
+    - the shape of an interrupted turn's result.
 
 - [ ] **Step 1: Write failing tests**, against the hand-written fixtures:
   - **Translation:**

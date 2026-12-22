@@ -665,6 +665,9 @@ describe('S11: errors, the subagent tool and model switches', () => {
       return {
         retries: t.messages.filter((m: any) => m.type === 'system' && m.subtype === 'api_retry').map((m: any) => [m.error, m.error_status]),
         error: assistant.error,
+        // The CLI writes the error entry itself: Task 19a reads this model as "no API reply".
+        model: assistant.message.model,
+        main: assistant.parent_tool_use_id === null,
         text: assistant.message.content[0].text,
         result: [r.subtype, r.is_error, r.api_error_status, r.terminal_reason],
         requests: fake.requests(),
@@ -673,12 +676,14 @@ describe('S11: errors, the subagent tool and model switches', () => {
     const r429 = await report({ status: 429, retry_after: '0' })
     expect(r429.retries).toEqual([['rate_limit', 429]])
     expect(r429.error).toBe('rate_limit')
+    expect([r429.model, r429.main]).toEqual(['<synthetic>', true])
     expect(r429.text).toBe('API Error: Request rejected (429) · Rate limit exceeded')
     expect(r429.result).toEqual(['success', true, 429, 'api_error'])
 
     const r529 = await report({ status: 529 })
     expect(r529.retries).toEqual([['overloaded', 529]])
     expect(r529.error).toBe('server_error')
+    expect([r529.model, r529.main]).toEqual(['<synthetic>', true])
     expect(r529.text.startsWith('API Error: 529 Overloaded. This is a server-side issue, usually temporary')).toBe(true)
     expect(r529.result).toEqual(['success', true, 529, 'api_error'])
 
@@ -686,6 +691,7 @@ describe('S11: errors, the subagent tool and model switches', () => {
     const r400 = await report({ status: 400, error_type: 'invalid_request_error', error_message: limit })
     expect(r400.retries).toEqual([])
     expect(r400.error).toBe('unknown')
+    expect([r400.model, r400.main]).toEqual(['<synthetic>', true])
     expect(r400.text).toBe(`API Error: 400 ${limit}`)
     expect(r400.result).toEqual(['success', true, 400, 'api_error'])
     expect(r400.requests).toHaveLength(2)

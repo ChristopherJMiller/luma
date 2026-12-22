@@ -1,6 +1,7 @@
 import type { SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk'
-import type { ModelUsage, Totals } from '@luma/protocol'
+import type { Totals } from '@luma/protocol'
 import { TOTALS_ENTRY_TYPE } from '../spike-results'
+import { modelUsageFrom, num } from '../usage'
 
 /**
  * The totals the CLI restores when it loads this transcript: the newest
@@ -16,26 +17,7 @@ export function totalsFromEntries(entries: SessionStoreEntry[]): Totals | null {
   for (let i = entries.length - 1; i >= 0; i--) {
     const e = entries[i] as Record<string, unknown>
     if (e.type !== TOTALS_ENTRY_TYPE) continue
-    const models: Record<string, ModelUsage> = {}
-    const usage = e.modelUsage
-    if (usage !== null && typeof usage === 'object') {
-      for (const [model, raw] of Object.entries(usage as Record<string, unknown>)) {
-        const u = (raw ?? {}) as Record<string, unknown>
-        models[model] = {
-          input: num(u.inputTokens),
-          output: num(u.outputTokens),
-          cache_read: num(u.cacheReadInputTokens),
-          cache_creation: num(u.cacheCreationInputTokens),
-          web_search_requests: num(u.webSearchRequests),
-          cost_usd: num(u.costUSD),
-        }
-      }
-    }
-    return { models, cost_usd: num(e.totalCostUSD) }
+    return { models: modelUsageFrom(e.modelUsage), cost_usd: num(e.totalCostUSD) }
   }
   return null
-}
-
-function num(v: unknown): number {
-  return typeof v === 'number' && Number.isFinite(v) ? v : 0
 }
