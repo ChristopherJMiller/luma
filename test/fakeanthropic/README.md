@@ -182,7 +182,11 @@ The first failing block gets a 400 `invalid_request_error`:
   - `BindingErrorText` must always contain the one hand-written substring in
     `protocol/fixtures/binding-error.txt` (S9). Tests and the conductor
     match on that file and never re-type the text.
-  - Deploy spike L5 replaces the constant with the live text.
+  - Deploy spike L5 (2026-12-22, `docs/spikes/phase-1.md` section L)
+    matched the constant byte for byte. The live message then names the
+    first differing content path ("Content before this block differs from
+    when it was created, first at `messages.0.content.0`."); the fake
+    omits that sentence.
 
 A well-formed signature over some other prefix cannot be told apart from
 random bytes of the right length, so both get the binding text.

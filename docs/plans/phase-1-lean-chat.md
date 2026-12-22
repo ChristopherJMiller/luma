@@ -2960,12 +2960,13 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
 - **smokescreen `web` allows `api.anthropic.com:443` (S33).** The CLI's WebFetch sends its domain check (`GET /api/web/domain_info`) there through `HTTPS_PROXY`, and a denial fails every WebFetch (Spike S12). The ACL template `fail`s when `acl.globalDenyList` or `acl.extraGlobalDenyList` holds `api.anthropic.com` or a `*.` glob that matches it (`*.anthropic.com`, `*.com`), so no site value can deny it. The workspace key never travels on this path: the domain check carries none, and model-chosen fetches to the host are denied by Task 18's guard (`anthropic_api`).
 - **Evals pods** mount the golden-task ConfigMap at `/etc/luma/evals` and set `LUMA_IMAGE` to the conductor image's `repository:tag@digest` (S6).
 
-- [ ] **Step 0: Live-spike gate (S9).** `docs/spikes/phase-1.md` §L must exist, record L1–L5, and have its branches applied in this repo:
+- [x] **Step 0: Live-spike gate (S9).** `docs/spikes/phase-1.md` §L must exist, record L1–L5, and have its branches applied in this repo:
   - `fakeanthropic.BindingErrorText` is the live text, which still contains `protocol/fixtures/binding-error.txt` (if not, the fixture is changed to a substring the live text has, with Tasks 2 and 19a still green);
   - **the L1 TTL lands here, never as a site edit in the deploy repo (D8):** on L1 FAIL, `cache_ttl: 5m` for every tier in `agents/models.yaml` and `charts/luma/files/models.yaml` (`check-chart-sync` keeps them equal), and Task 27's nightly `ttl.one_hour` case is dropped in the same commit, so the nightly suite can pass under 5m. On L1 PASS both stay `1h`;
   - Task 27's `count_tokens` pre-pass, as L-results require.
 
   If §L is missing or any branch is unapplied, **stop and ask Chris**.
+  - **Met 2026-12-22:** §L records L1–L5 from the run that day. L1 and L2 passed, so the TTL stays `1h` and `ttl.one_hour` stays. L5 matched `BindingErrorText` byte for byte, and the fixture is a substring of the live text. Its `count_tokens` 400 keeps Task 27's pre-pass. No branch changed code; the fake's comment and README now describe the live diagnosis sentence that it omits.
 - Produces:
 
   | Component | Objects | Notes |

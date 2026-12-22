@@ -18,9 +18,11 @@ import (
 
 // BindingErrorText is the fixed clause of the API's 400 for a thinking
 // block replayed against a different conversation; the fake's message is
-// "messages.<i>.content.<j>: " + BindingErrorText. It is modelled on the
-// error-mode text of the preserved-thinking docs, and deploy spike L5
-// replaces it with the exact live text. It must always contain
+// "messages.<i>.content.<j>: " + BindingErrorText. Live spike L5
+// (docs/spikes/phase-1.md section L, 2026-12-22) matched this clause byte
+// for byte; the live message then adds "Content before this block differs
+// from when it was created, first at `<path>`.", which the fake omits: it
+// keeps no record of the prefixes it signs. It must always contain
 // protocol/fixtures/binding-error.txt (S9), which the tests check.
 const BindingErrorText = "Invalid `signature` in `thinking` block. The block is bound to a different conversation. " +
 	"Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\"."

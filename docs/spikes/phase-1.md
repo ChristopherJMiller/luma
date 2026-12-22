@@ -789,3 +789,45 @@ Read from platform.claude.com on 2026-12-22 (manage-claude/usage-cost-analytics-
 - **Freshness:** `data_refreshed_at` is the export a response came from: "Data beyond this watermark is incomplete", and it is null "when no export yet covers any part of the requested range". Data "typically" refreshes within 4 h and can take up to 24 h. A day whose watermark is null or earlier than the day's end fails the run (exit non-zero; no low figure is posted), and the default day is two days back, so the 07:30 UTC run reads a day that ended 31.5 h earlier. Values can still be revised until about 7 days after the month ends; a re-run replaces the day's row. Whether a key filter that matches nothing on an exported day returns a null watermark is not stated; if it does, a day with no Luma traffic fails the run, and that shows on the first live run.
 - **Paging:** `limit` counts rows (max 1,000). A cursor can expire when the data refreshes: "the request then returns HTTP 410 and pagination must restart from the first page". The client restarts at most twice.
 - **Not available:** to organizations with HIPAA readiness (400). The earliest `starting_at` is 2026-01-01.
+
+## L. Live spikes: the real-API halves (deploy plan Task 3, H6)
+
+Run once on **2026-12-22 (UTC)**, on galaxy, as Job `luma-spike-live` in `luma-system`: luma-homeops `docs/luma/spike-live-job.yaml` and `spike-live.sh` at `494684cc`. The gateway was the stage-1a image and canonical config, filled with `api.anthropic.com`, `443` and `{}` and cut to the `ci` route. Every request went through it on the gateway key (D21), as `claude-haiku-5-5`. The Job was deleted after the run.
+
+Thirteen `SPIKE` lines; the Job ended Failed with exit 2, the two L4 arms below. Estimated at the overlay's Haiku rates, the run cost about $0.013. Deploy Task 7 Step 9 reconciles that day.
+
+| Spike | Result | Numbers |
+|---|---|---|
+| L1 `ttl_1h` | PASS | 16,106 tokens written to `ephemeral_1h_input_tokens`, 0 to 5m |
+| L2 `identical_read` | PASS | the same body: `cache_read_input_tokens` 16,106, nothing written |
+| L3 `detect_usage` | PASS (record only) | `gen_ai_token_type` = `input`, `input_cache_read`, `input_cache_write`, `output` |
+| L4 `effort` | cache kept by both arms; effect not measurable | warm prefix 32,886; every arm read 32,886 and stopped at 1,024 output tokens, all of them thinking |
+| L5 `thinking_binding` | PASS, all four steps | see below |
+
+- **The filler ran long.** `filler()`'s "about 20 tokens a line" is closer to 54: L1's 300-line system prompt is 16,106 tokens, and L4's prefix is 32,886 tokens where the plan planned about 11K. Every check holds at that size, and all of it is under the 100,000-token rate tier.
+- **Spike G's live half.**
+  - TLS with the image's roots (`backendTLS: {}`) and `hostOverride` `api.anthropic.com:443` worked: the API answered every request. The `Host` header was not observed directly.
+  - `detect` keeps its input and cache counts live (L3), as it did offline: the four `gen_ai_token_type` values feed deploy Task 9's cache-share panel (D16).
+- **L4, the effort arms** (record only: phase 1 ships no effort control, P28):
+  - **Both kept the cache.** The trailing `role: "system"` message with `output_config: {effort: "medium"}` (`arm_system`, beta `mid-conversation-output-config-2026-07-01`) read the whole 32,886-token prefix, and so did the changed top-level `output_config.effort` (`arm_toplevel`).
+    - Spike S15 saw `applyFlagSettings` send both changes in one request. Each was tested alone here, and neither moved the cache; together they are untested live.
+  - **Whether either raised output is unknown.** At effort `low`, the control already spent the plan's `max_tokens: 1024` on thinking, so all three arms stopped at the same cap. The plan's "output above control" check cannot pass under that cap. Phase 2 reruns L4 with `max_tokens` of 8K or more before it builds on a per-message effort change.
+- **L5, thinking binding** (`thinking-binding-controls-2026-08-01`):
+  1. **Capture** at `effort: max`: one signed thinking block (a 1,580-character signature, 191 thinking tokens).
+  2. **Honest replay**, with `block_binding.prefix_mismatch_behavior: "error"`: 200, and `input_transformations` present and empty.
+  3. **Edited replay** (the first user message's last character changed): 400 `invalid_request_error`, verbatim:
+
+     ```
+     messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to "drop_block". Content before this block differs from when it was created, first at `messages.0.content.0`.
+     ```
+
+  4. **`count_tokens`** on the edited replay: 400 `invalid_request_error`, so the binding check runs there too.
+
+### Branches applied (phase-1 Task 26b Step 0)
+
+- **L1 PASS:** `cache_ttl` stays `1h` for every tier in `agents/models.yaml` and the chart's copy, and Task 27's nightly `ttl.one_hour` case stays.
+- **L2 PASS:** no change.
+- **L5's error message.**
+  - `fakeanthropic.BindingErrorText` was already the live text's fixed clause, byte for byte, and `protocol/fixtures/binding-error.txt` ("bound to a different conversation") is a substring of it. Neither changes.
+  - **Deviation:** the live message adds a sentence naming the first content path that differs from the minted prefix. The fake does not send it. Building it would mean storing every prefix it signs, and a fixed path would be wrong for every other request. Nothing in Luma reads past the fixture's substring.
+- **L5 `count_tokens` 400:** Task 27 keeps its free `count_tokens` pre-pass ahead of the paid replay.
