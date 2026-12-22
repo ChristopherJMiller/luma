@@ -32,6 +32,7 @@ import {
   EVENT_FIELD,
   LINK_FRAME_FIELD,
   decodeClientEvent,
+  decodeEvalSpec,
   decodeEvent,
   decodeLinkEvent,
   decodeLinkFrame,
@@ -425,5 +426,21 @@ describe('ERROR_COPY', () => {
   })
   it('equals the C3 table', () => {
     expect({ ...ERROR_COPY }).toEqual(C3)
+  })
+})
+
+// The evals read Core's spec through this (Task 27).
+describe('decodeEvalSpec', () => {
+  it('eval-spec.json decodes unchanged', () => {
+    const raw = load('internal', 'eval-spec.json')
+    expect(decodeEvalSpec(raw)).toEqual(raw)
+  })
+  it('a spec without helper_model, or with a string limit, is rejected', () => {
+    const raw = load('internal', 'eval-spec.json') as Record<string, any>
+    const { helper_model: _h, ...noHelper } = raw
+    expect(() => decodeEvalSpec(noHelper)).toThrow(/helper_model/)
+    const bad = structuredClone(raw)
+    bad.agent.limits.max_turns = '30'
+    expect(() => decodeEvalSpec(bad)).toThrow(/max_turns: expected number/)
   })
 })

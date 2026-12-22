@@ -651,3 +651,9 @@ export function decodeLinkEvent(raw: unknown): LinkEvent {
 export function decodeLinkFrame(raw: unknown): LinkFrame {
   return decodeUnion<LinkFrame>(raw, LINK_FRAME_FIELD, 'link frame')
 }
+
+/** Decodes Core's C10 EvalSpec (GET /internal/v1/agents/{id}/spec); missing keys and wrong kinds throw. */
+export function decodeEvalSpec(raw: unknown): EvalSpec {
+  check(raw, obj(EVAL_SPEC_SHAPE), 'eval spec')
+  return raw as EvalSpec
+}

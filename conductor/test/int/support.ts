@@ -41,8 +41,11 @@ export interface Step {
   text?: string
   tool_uses?: { name: string; input?: Record<string, unknown> }[]
   no_thinking?: boolean
-  usage?: { input?: number; output?: number; cache_read?: number; cache_creation?: number }
+  usage?: { input?: number; output?: number; cache_read?: number; cache_creation?: number; ephemeral_1h?: number; web_search_requests?: number }
   status?: number
+  model?: string
+  stop_reason?: string
+  input_transformations?: { type: string; path: string; reason: string }[]
 }
 
 export interface FakeRequest {

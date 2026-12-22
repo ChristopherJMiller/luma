@@ -2290,6 +2290,37 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** the tests again. Expected: PASS.
 - [ ] **Step 5: Commit.** `git add conductor/src/evals conductor/test/evals conductor/package.json pnpm-lock.yaml && git commit -m "evals: golden set, cache and thinking replays (fresh/resumed/forked), forced compaction, WebFetch guard"`
+- **Built in three commits:**
+  - **27a:** the Core client, the in-process memory stub, golden tasks, the recorder with the web-search stub, the harness and the report.
+  - **27b:** the cache, replay and compaction suites.
+  - **27c:** the guard suite (redirect probe included), `main.ts` and the suites.
+- **Decided while building 27a (the plan was silent):**
+  - **Dependencies:**
+    - `@luma/protocol` gains `decodeEvalSpec`, built from `EVAL_SPEC_SHAPE`.
+    - The conductor gains `yaml` 2.9.1, pinned exactly, to read golden tasks.
+  - **Golden files:**
+    - The loader reads every top-level `*.yaml` of each `--evals-dir`, skipping dot entries. A ConfigMap mount is flat, with `..data` links, so Task 26a mounts the tasks flat as `<id>.yaml`. Ids are unique across agents.
+    - Unknown keys, a wrong kind, an id that is not its file name, and a duplicate id are errors, as in Task 6's loader.
+  - **Patterns** are RE2 syntax, which Go reads too. A leading flag group (`(?i)`, `(?is)`) becomes JavaScript flags, and RE2's `U` is an error. A shipped task uses `(?is)`.
+  - **`InProcessCoreRpc`:**
+    - `remember` appends a fact. `forget` removes the facts that contain its text, ignoring case.
+    - A `forget` under 3 characters is `forget_too_short`.
+    - A write from an untrusted turn is `pending` and changes nothing (P9).
+  - **Turns** are sent as Core sends them:
+    - the user text, then Core's `<luma-now>` block in the spec's time zone;
+    - after a `WebSearch` or `WebFetch` `tool_started`, every later turn is untrusted.
+  - **Recorder:**
+    - **Forwarding:** requests go on with `accept-encoding: identity`, so it can read usage. The body and every other header pass unchanged.
+    - **Recorded per request:** status, usage (`message_start`, then `message_delta`), `input_transformations`, the error message, and whether a 400 carries the binding text.
+  - **Web search stub:** it answers with
+    - a `server_tool_use` whose query is the last user text;
+    - a `web_search_tool_result`, with each snippet as `encrypted_content`;
+    - a text block of `title (url): snippet` lines.
+
+    The CLI hands the model that text, not the opaque content, so the snippets must be in it.
+  - **Reported failures** name the check and its numbers, never the reply's text.
+  - **`CoreClient.postRun`** needs exactly 201.
+  - **`buildRun`** rounds costs to 1e-6. `exitCode` is non-zero on any failure, or when there are no results.
 
 ### Stage 1C gate
 
