@@ -2021,9 +2021,9 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
     - A memory tool's part ends with the result text as its summary, which is how Core stores it on `tool_finished`.
     - Every summary is cut at 2048 code points.
   - **Model comparison:** two names are the same model when they are equal, or when one is the other plus `-YYYYMMDD`.
-  - **Not shown offline here** (19b's real-CLI tests should assert them):
-    - the memory `tool_result` text as the CLI hands it over from MCP;
-    - the shape of an interrupted turn's result.
+  - **Shown later, by 19b's real-CLI tests:**
+    - The CLI hands over the memory `tool_result` text from MCP byte for byte (`Saved.`).
+    - An interrupted turn's result is a failed result. Without the `interrupted` flag it would send an error.
 
 - [ ] **Step 1: Write failing tests**, against the hand-written fixtures:
   - **Translation:**
@@ -2085,6 +2085,38 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
   - With 4 running hosts, `ensure` throws `CapacityError`, which the link answers with `host.state{closed, reason:"capacity"}`.
   - **The idle timer is `idleMs`**, which `main.ts` sets to `LUMA_IDLE_MINUTES × 60 000` (S4). `IDLE_EVICT_MS` only sets the chart default; no conductor code reads it.
   - `purgeTree(rootId, personRef)` closes the tree's hosts, then removes `conv/<rootId>` and `config/<personRef>/projects/<rootId>`, even when no host of the tree is open (S14). It resolves only after each closed host's stream has ended and its pending `SessionStore.append`s have settled, because Core deletes the tree's rows on the ack that follows (S39, Task 19c).
+- **Decided while building (the plan was silent):**
+  - **HostDeps** has no `rpc`, because `MemoryMcpServer` holds Core's rpc (Task 18). It takes any `SessionStore`.
+  - **`host.state`:**
+    - Every host reports `closed` once, a failed open included. `open()` throws after that report.
+    - A close for link loss reports nothing. There is no Core to tell, and HostState has no such reason.
+    - A plain resume's first `ready` carries the known `sdk_session_id`. A fresh or forked host's comes with `system/init`.
+  - **`send()`** throws on a host that is not ready or is closing, and the link drops that `turn.send`.
+  - **`close(reason)`** works through these steps in order:
+    1. it interrupts a running turn and waits up to 10 s for its `turn_result`;
+    2. it ends the input and gives the CLI up to 30 s to exit, which writes its cost-state;
+    3. it closes the query and waits for the host's store appends;
+    4. it unregisters the host's MCP bearer and removes a fresh session's jsonl.
+  - **The store wait:** SDK 0.3.303 already flushes its appends before its stream ends. With 2 s appends, the S39 test passes without the host's own wait, which stays as a guard. The test does fail a purge that resolves before the host has closed.
+  - **A stream that ends by itself** (a crash or SIGKILL) closes the host with `error` (S48).
+  - **SLO exclusions:**
+    - A fresh session's first turn is `first`.
+    - Any turn is `cold_resume` when its gap exceeds `cache_ttl`. The gap is measured from the host's last turn, or, for the first turn after a resume, from the transcript's newest assistant entry.
+    - The plan named only the first turn after a resume. A warm host idle past a 5 m TTL is just as cold.
+  - **Pool:**
+    - A slot is taken synchronously, so concurrent `ensure`s cannot overfill the pool. An evicted host finishes closing before its replacement opens, and a new host for a session waits for the old host's close (S51).
+    - An optional `store` (`deleteProject`) lets `purgeTree` remove the tree's rows too. Core deletes them again after the ack.
+    - `purgeTree` also removes any `claude-resume-*` copy of the tree's transcripts left in `TMPDIR`. The SDK removes its copy only some time after `close()`, and the TMPDIR test fails without this sweep.
+    - It adds `list()` and `stop()`. The idle sweep runs every `idleMs`/4, clamped to 25 ms–15 s.
+  - **Metrics:** the hosts gauge counts each host under its state, from its CLI's start until it closes. `cli_rss_bytes` is left to 19c's `main.ts`, which can read the CLI processes.
+  - **Tests:**
+    - The fake binary has no step delay. A held memory rpc keeps a turn running for the capacity, interrupt and S39 cases.
+    - `stderr is not in the logs` checks that a host's whole life writes nothing to stdout or stderr.
+    - New case: `a remember through the real CLI reaches Core and ends on the exact tool-result text`.
+  - **Transcript fixtures:**
+    - `test/int/transcript.gen.ts` makes them through the real host, using `vitest.fixture.config.ts`.
+    - Their content is synthetic, checked for home paths, user, host, email and tokens. The cwd is a `/tmp` path.
+    - `resume-previous-cli` resumes every `cli-*.jsonl`. Today that is only the pinned CLI's. A CLI bump adds the new one and keeps the previous.
 
 - [ ] **Step 1: Write integration tests** (the real CLI against fakeanthropic and pgtest; the fake's binding check is on). The site's `cliPath` is the platform package's native `claude`, resolved as `conductor/spike/harness.ts`'s `cliPath()` does, never `bin/claude.exe` (S35); `tmpDir` is a `tmp/` under the test's data dir, and the test process's `TMPDIR` is set to it (S34):
   - **Turns:** `turn streams and completes`; `interrupt ends the turn`.

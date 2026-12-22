@@ -89,7 +89,7 @@ test-go: ## Go tests with the race detector, then the PDF page counter's memory 
 	go test -count=1 -run '^TestPdfChildMemoryLimit$$' ./core/internal/attachments/
 
 .PHONY: test-ts
-test-ts: ## TypeScript tests in every workspace package (spike files are excluded by their packages' configs).
+test-ts: fakeanthropic ## TypeScript tests in every workspace package (spike files are excluded by their packages' configs; the conductor's int tests run bin/fakeanthropic).
 	pnpm -r test
 
 .PHONY: check-hygiene
@@ -154,5 +154,5 @@ sdk-spike: fakeanthropic ## Spike S: the pinned Agent SDK and CLI against the fa
 	pnpm --filter conductor exec vitest run -c vitest.spike.config.ts
 
 .PHONY: transcript-fixture
-transcript-fixture: ## Regenerate the synthetic CLI transcript fixture.
-	@echo "transcript-fixture: not yet implemented (Task 19b)"
+transcript-fixture: fakeanthropic ## Write test/fixtures/transcripts/cli-<pinned CLI>.jsonl: the pinned CLI's synthetic transcript, against the fake.
+	pnpm --filter conductor exec vitest run -c vitest.fixture.config.ts
