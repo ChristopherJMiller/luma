@@ -102,9 +102,20 @@ export class HostPool {
     await this.o.store?.deleteProject(rootId)
   }
 
+  /** host.close from Core: closes the session's host, if one is open. */
+  async close(sessionId: string, reason: CloseReason): Promise<void> {
+    const h = this.hosts.get(sessionId)
+    if (h) await this.retire(h, reason)
+  }
+
+  /**
+   * Closes every host at once, opening ones included (an opening host sees
+   * the close and gives up; P2: on link loss no CLI waits for another).
+   */
   async closeAll(reason: 'shutdown' | 'link_lost' | 'maintenance'): Promise<void> {
-    await Promise.all([...this.opening.values()].map((p) => p.catch(() => undefined)))
+    const opening = [...this.opening.values()]
     await Promise.all([...this.hosts.values()].map((h) => this.retire(h, reason)))
+    await Promise.all(opening.map((p) => p.catch(() => undefined)))
   }
 
   /** Stops the idle sweep (tests; the conductor's pool lives as long as the process). */

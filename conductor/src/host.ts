@@ -29,8 +29,8 @@ export interface HostDeps {
   metrics: Metrics
 }
 
-export type CloseReason = 'idle' | 'evicted' | 'shutdown' | 'deleted' | 'link_lost' | 'maintenance'
-type ClosedReason = CloseReason | 'error'
+/** `error`: Core gave up on a stuck turn (host.close, S48), or the CLI died. */
+export type CloseReason = 'idle' | 'evicted' | 'shutdown' | 'deleted' | 'link_lost' | 'maintenance' | 'error'
 
 /** How long the MCP server may take to connect before the open fails (Spike S10). */
 const MCP_CONNECT_MS = 20_000
@@ -38,6 +38,12 @@ const MCP_CONNECT_MS = 20_000
 const INTERRUPT_GRACE_MS = 10_000
 /** After the input ends, the CLI gets this long to exit (it writes its cost-state) before close() kills it. */
 const EXIT_GRACE_MS = 30_000
+/**
+ * Link loss and Core giving up on a stuck turn: no result can be delivered,
+ * so no interrupt, and the CLI gets this long to exit before it is killed
+ * (P2: every CLI goes at once on link loss).
+ */
+const FAST_EXIT_MS = 3_000
 
 /**
  * One conversation's CLI: one long-lived query() over a held-open input
@@ -200,7 +206,7 @@ export class ConversationHost {
     return this.closeWith(reason)
   }
 
-  private closeWith(reason: ClosedReason): Promise<void> {
+  private closeWith(reason: CloseReason): Promise<void> {
     this.closingP ??= this.doClose(reason)
     return this.closingP
   }
@@ -212,10 +218,11 @@ export class ConversationHost {
    * removes the fresh session's local transcript (P18). A store-resumed
    * CLI's copy is the SDK's claude-resume dir, which close() removes (S34).
    */
-  private async doClose(reason: ClosedReason): Promise<void> {
+  private async doClose(reason: CloseReason): Promise<void> {
     const q = this.q
+    const fast = reason === 'link_lost' || reason === 'error'
     if (q !== null && !this.streamEnded) {
-      if (this._state === 'running') {
+      if (this._state === 'running' && !fast) {
         this.tctx.interrupted = true
         await within(
           q.interrupt().then(
@@ -226,7 +233,7 @@ export class ConversationHost {
         )
       }
       this.input.end()
-      await within(this.streamEnd, EXIT_GRACE_MS)
+      await within(this.streamEnd, fast ? FAST_EXIT_MS : EXIT_GRACE_MS)
     }
     this.input.end()
     q?.close()

@@ -2180,6 +2180,51 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** the tests again. Expected: PASS.
 - [ ] **Step 5: Commit.** `git add conductor pnpm-lock.yaml && git commit -m "conductor: Core link with projected token, every frame mapped, main"`
+- **Decided while building (the plan was silent):**
+  - **`CoreLink`:**
+    - Its handlers are `{pool: LinkPool, hello, log, clock?}`. `LinkPool` is the part of `HostPool` the link drives, so tests pass spies.
+    - `hostDeps(sessionId)` gives each host its `emit` and `onState`. `up` feeds `/readyz`, and `stop()` ends reconnecting.
+  - **`HostPool.close(sessionId, reason)`** carries `host.close`. `CloseReason` gains `error`, Core giving up on a stuck turn (S48).
+  - **Fast close for `link_lost` and `error`:**
+    - There is no interrupt. No result can reach Core, or Core has already failed the turn.
+    - The CLI gets 3 s to exit after its input ends, then `close()` kills it.
+    - The int test measures about 1.7 s to kill two CLIs, one of them in a held turn.
+  - **`closeAll`** retires every host at once, opening ones included, and only then waits for the openings. Before, it waited for the openings first, which could hold P2's kill behind an opening host's 20 s MCP wait.
+  - **Dropped frames:**
+    - A `turn.send` for a host that is not ready, or that refuses it, is dropped and logged by ids only. This is Task 10's idle-eviction race, and Core's turn backstop answers it.
+    - A `host.open` that fails for any reason but capacity is only logged, because the host has already reported `closed{error}`.
+  - **rpcs:**
+    - rpc ids are `rpc_<n>`, counted per link.
+    - A pending rpc fails on link loss and after 30 s. `memory()` with the link down rejects at once.
+    - A failed `rpc.result` rejects with its error code, and the MCP server turns that into `upstream_error` (Task 18).
+  - **`shutdown{reason}`** closes every host as `maintenance` when the reason is `maintenance`, and as `shutdown` otherwise (C2's reason is free text).
+  - **Backoff:** 1 s, doubling to 30 s, and reset once the link is up. A refusal waits the longer of the backoff and `Retry-After`.
+  - **Link logs:**
+    - A lost link logs `{code}` (4000 when superseded).
+    - The `ws` error text is never logged, since it can hold the URL.
+    - `maxPayload` is 64 MiB, because Core inlines attachments.
+  - **Pings:** each Core ping restarts the link's 30 s wait. When the wait runs out, the link terminates the socket.
+  - **`main.ts`:**
+    - `start(env, {log?, metricsPort?})` returns `{link, pool, metrics, http, stop()}` so tests can drive the whole conductor. It runs under `import.meta.main`.
+    - SIGTERM or SIGINT closes every host as `shutdown`, then stops the link, the memory server, the listener and the database pool.
+    - The memory server listens on `127.0.0.1:0`. Each CLI gets its URL from the host.
+    - `/readyz` needs the link up and the memory server listening.
+  - **Logger:** `src/log.ts` `newLogger(dest?)`, pino with `base: null` (no pid or hostname).
+  - **Versions:**
+    - `conductor_version` is `conductor/package.json`'s version, now `0.1.0`.
+    - `sdk_version` and `cli_version` are its dependency pins, which `check-versions` keeps in step.
+  - **`cli_rss_bytes`** sums `VmRSS` over this process's children whose `argv[0]` is `LUMA_CLI_PATH`.
+  - **Tests:**
+    - `test/link.test.ts` drives the link with a test Core (`test/linkcore.ts`), a manual clock and spies.
+    - The plan's logs, link-loss and TMPDIR cases need the real CLI, so they run against the whole `start()` in `test/int/main.int.test.ts`. There is no `test/logs.test.ts`.
+    - Added cases:
+      - a 401 stays on the normal backoff;
+      - link loss fails pending rpcs;
+      - the ping timeout;
+      - a dropped `turn.send` logs ids only;
+      - `/readyz` is 503 with the link down.
+    - Six mutations were each caught: no `closeAll` on loss, an ack before the purge settles, `Retry-After` ignored, content logged, no TMPDIR sweep, and a ping that does not restart the wait.
+  - **For Task 25:** `src/errors.ts` reads `protocol/fixtures/binding-error.txt` at a path relative to its own source. The image must keep that relative path from `dist/`, or the build must inline the text.
 
 ### Task 27: The eval and regression runner (§12.1.7, §13.4)
 

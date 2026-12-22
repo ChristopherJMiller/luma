@@ -51,6 +51,24 @@ describe('createMetrics', () => {
     )
   })
 
+  it('no metric has a session label (S3)', async () => {
+    const m = createMetrics()
+    // Every label set the conductor can make, so the walk sees values as well as names.
+    m.hosts.inc({ state: 'running' })
+    m.cliSpawns.inc({ reason: 'fork' })
+    m.webSearchDenied.inc({ scope: 'turn' })
+    m.webfetchDenied.inc({ reason: 'scheme' })
+    const labels = new Set<string>()
+    for (const metric of await m.registry.getMetricsAsJSON()) {
+      const single = m.registry.getSingleMetric(metric.name) as unknown as { labelNames?: readonly string[] }
+      for (const l of single.labelNames ?? []) labels.add(l)
+      for (const v of metric.values) for (const l of Object.keys(v.labels)) labels.add(l)
+    }
+    expect([...labels].sort()).toEqual(['reason', 'scope', 'state'])
+    expect(labels.has('session')).toBe(false)
+    expect(labels.has('session_id')).toBe(false)
+  })
+
   it('a fresh registry per call', async () => {
     const a = createMetrics()
     const b = createMetrics()
