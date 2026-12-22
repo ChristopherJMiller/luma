@@ -2811,6 +2811,74 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
 - [ ] **Step 3: Write the Dockerfile.** Extend `check-versions.sh` with the base-image minors. The Go builder image is **`golang:1.26.10` or later** (GO-2026-6809, S25): `check-versions` compares minors only, so it also fails when the Dockerfile's Go patch is below the flake's `go version`.
 - [ ] **Step 4: Run** the tests again. Expected: PASS. Then add CI job `image`: amd64 and arm64 build with `docker buildx` (the flake's, S18), amd64 load and `image-check`, read-only token. Add it to `ci-ok`.
 - [ ] **Step 5: Commit.** `git add Dockerfile .dockerignore test/image Makefile .github/workflows/ci.yml hack/check-versions.sh && git commit -m "build: core, conductor (evals entrypoint, CLI last layer) and smokescreen images"`
+- **Decided while building (the plan was silent):**
+  - **The conductor runs on distroless `cc` with the flake's node, not distroless `nodejs24`.**
+    - The current `nodejs24-debian13` carries Node 24.24.0. The flake, and so every test, runs 24.22.3, and hard rule 1 keeps the minors in step.
+    - distroless nodejs is `cc` plus Node's binary. So the image is `cc-debian13:nonroot` with `/nodejs/bin/node` copied from the pinned `node:24.22.3-trixie-slim` for the target. One tag pins the builder's and the runtime's Node, and `check-versions` already watches it.
+    - `TestConductorNodeIsTheFlakes` compares the image's `node --version` with the flake's.
+  - **smokescreen v0.1.0 builds with a newer `golang.org/x/net`.**
+    - Its own go.mod has x/net v0.56.0, and govulncheck finds two vulnerabilities it reaches: GO-2026-7051 and GO-2026-5026, both in IDNA via `hostport.NormalizeHost`, fixed in v0.64.0.
+    - Later smokescreen releases do not fix them: v1.0.1 has v0.62.0. They also came after this plan (v0.2.0 and v1.0.0 on 2026-11-12, v1.0.1 on 2026-11-25), so the version stays v0.1.0, whose config loader the chart notes describe.
+    - `hack/smokescreen/{go.mod,go.sum}` is a module of its own, holding smokescreen as a `tool` with x/net v0.65.0. Adding the tool to luma's go.mod would have raised x/crypto, x/sys, x/text and x/sync in Core's build.
+    - Built as a tool, smokescreen is the binary's main module, so `--version` still says v0.1.0.
+    - `make vulncheck` also runs `govulncheck -C hack/smokescreen github.com/stripe/smokescreen`, and `check-versions` holds that go.mod's Go minor too.
+    - `TestSmokescreenVersion` reads the binary's build info (`go version -m`) for smokescreen v0.1.0 and that go.mod's x/net. A plain `go install …@v0.1.0` prints the same `--version`.
+  - **The conductor is bundled with rolldown.**
+    - The build is `conductor/rolldown.config.ts`, run by `pnpm --filter conductor build`. rolldown is an exact dev dependency at 1.2.15, the version Vite already locks. The lockfile also dedupes rolldown's `@rolldown/pluginutils` to 1.1.2, within its `^1.0.0`.
+    - Only workspace code is bundled. `@luma/protocol` ships as TypeScript, which node will not strip under node_modules.
+    - npm packages stay external and come from `pnpm deploy --legacy --prod --no-optional`. pnpm 10 refuses a non-injected workspace without `--legacy`. A deploy target outside the workspace gets its virtual store path wrong in 10.34.7, so it deploys to `/src/deploy`.
+    - `"files": ["dist"]` keeps sources and tests out of `/app`.
+  - **The binding text is inlined at build time.**
+    - `errors.ts` used to read `protocol/fixtures/binding-error.txt` relative to the compiled module, at load. Bundled, that path would depend on which chunk holds the code.
+    - It is now `import … from '…/binding-error.txt?raw'`. Vitest does this natively, and a small rolldown plugin does it for the build (with `src/raw.d.ts`).
+    - So a bundle without the text cannot be built, and the image needs no copy of the file.
+  - **`evals --help`** prints the usage and exits 0. The plan's `TestEvalsEntrypointRuns` runs it, and `run` had no help; this has a unit test too.
+  - **`hack/npm-fetch.sh` fetches the two npm packages the Dockerfile does not get from `pnpm install --frozen-lockfile`.**
+    - It runs `npm pack`, then requires the tarball's sha512 to equal the integrity it is given.
+    - **The CLI's platform package** (for `$TARGETARCH`, at the direct pin's version): integrity from pnpm-lock.yaml.
+    - **pnpm 10.34.7** (the packageManager version): integrity from the registry's metadata, pinned in the Dockerfile.
+  - **Every builder runs on `$BUILDPLATFORM` and cross-compiles.**
+    - Go builds with `GOARCH`; the JS output does not depend on the architecture.
+    - The final stages only copy, so arm64 builds without QEMU (about 30 s locally once cached). The arm64 images' four binaries were checked to be AArch64.
+    - In CI, both architectures are built with the runner's docker and the flake's buildx, and the image tests run against amd64.
+  - **The Makefile:**
+    - `IMAGE_TAG` (default `dev`) and the `LUMA_IMAGE_*` names;
+    - `DOCKER_BUILD_FLAGS`, for `--platform=linux/arm64`, or `--network=host` where the docker bridge has no DNS (the devbox);
+    - the version stamp passed as `LDFLAGS`, the same as `make build`.
+  - **`check-versions` now also fails on:**
+    - a Go builder patch below the flake's;
+    - a `FROM` that has no digest and is not an earlier stage;
+    - a Dockerfile pnpm that is not the packageManager's;
+    - any tracked go.mod off the flake's Go minor.
+  - **Image tests renamed:** `TestCoreServesIndex` is `TestCoreImageHasWebBuild`. Serving needs Postgres and the OIDC issuer, so it checks index.html, and every file it names, at `LUMA_WEB_DIR`'s default. Task 28a serves it.
+  - **Image tests added:**
+    - `TestConductorAppHasNoNativeCLI`;
+    - `TestConductorRunsAsNonRoot` (the uid node sees);
+    - `TestConductorNodeIsTheFlakes`;
+    - `TestConductorLoadsAndChecksConfig`: every module of `dist/main.js` loads from `/app`, and `LUMA_CLI_PATH` is set by the image.
+  - **Image tests extended:**
+    - `TestConductorNoShell` covers core and smokescreen too.
+    - `TestCLIIsLastLayer` reads the last layer itself from `docker save`, as well as `docker history`.
+    - `TestCoreLoadsTimezoneInDistroless` also checks that a zone that does not exist fails.
+  - **fakeanthropic's base** is distroless `static` (root), as the table says.
+  - **16 mutations, all caught:**
+    - **Ten in the Dockerfile and sources, each rebuilt and tested:**
+      - an `ENV` after the CLI layer, and a file after it;
+      - distroless nodejs24;
+      - no `LUMA_CLI_PATH`;
+      - optional dependencies in `/app`;
+      - no PWA in core;
+      - core as root;
+      - smokescreen from its own go.mod;
+      - evals without `--help`;
+      - a debug base with busybox. This was missed at first, because busybox keeps its sh under `/busybox`; `TestConductorNoShell` now lists every file.
+    - **Six on `check-versions`:**
+      - a Go patch below the flake's;
+      - a Node minor off;
+      - two `FROM`s without digests;
+      - pnpm off;
+      - a go.mod off the minor.
+    - A newer Go patch still passes.
 
 ### Task 26a: The Helm chart, core side
 

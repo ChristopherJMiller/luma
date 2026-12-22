@@ -2,9 +2,13 @@
 # check-versions: the toolchain minors and the agent pins must agree.
 # Run inside the flake's shell (`nix develop -c make check-versions`); the
 # shell's `go` and `node` ARE the flake's versions. Fails unless:
-#   1. go.mod's `go` directive has the flake's Go minor;
+#   1. every go.mod's `go` directive (the root's, and hack/smokescreen's) has
+#      the flake's Go minor;
 #   2. the Dockerfile's `golang:` and `node:` base images have the flake's
-#      Go and Node minors (skipped while there is no Dockerfile);
+#      Go and Node minors, its Go patch is no older than the flake's
+#      (GO-2026-6809, S25), every FROM that is not an earlier stage is pinned
+#      by digest, and its PNPM_VERSION is the packageManager pnpm (skipped
+#      while there is no Dockerfile);
 #   3. the Agent SDK is 0.3.N and the Claude Code CLI 2.1.N, with the same N
 #      (skipped while there is no conductor/package.json);
 #   4. pnpm-lock.yaml resolves exactly those pins: every
@@ -34,13 +38,17 @@ minor() { sed -E 's/^v?([0-9]+\.[0-9]+).*/\1/' <<<"$1"; }
 flake_go=$(minor "$(go env GOVERSION | sed 's/^go//')")
 flake_node=$(minor "$(node --version)")
 
-# 1. go.mod
-mod_go=$(awk '$1 == "go" { print $2; exit }' go.mod)
-if [[ -z $mod_go ]]; then
-	report "go.mod has no go directive"
-elif [[ $(minor "$mod_go") != "$flake_go" ]]; then
-	report "go.mod says go $mod_go but the flake's Go is $flake_go"
-fi
+# 1. go.mod, tracked, anywhere in the tree
+mapfile -t gomods < <(git ls-files -- go.mod ':(glob)**/go.mod')
+for gomod in "${gomods[@]}"; do
+	[[ -f $gomod ]] || continue
+	mod_go=$(awk '$1 == "go" { print $2; exit }' "$gomod")
+	if [[ -z $mod_go ]]; then
+		report "$gomod has no go directive"
+	elif [[ $(minor "$mod_go") != "$flake_go" ]]; then
+		report "$gomod says go $mod_go but the flake's Go is $flake_go"
+	fi
+done
 
 # 1b. pnpm: the flake's pnpm must be the package.json packageManager version
 # (.npmrc turns pnpm's self-download off, so a mismatch would go unnoticed).
@@ -62,7 +70,43 @@ for df in "${dockerfiles[@]}"; do
 		if [[ $(minor "$tag") != "$want" ]]; then
 			report "$df uses $image but the flake's $name is $want"
 		fi
+		# A minor compare cannot see a Go patch below the flake's.
+		if [[ $image == golang:* ]]; then
+			flake_go_full=$(go env GOVERSION | sed 's/^go//')
+			if [[ $(printf '%s\n%s\n' "$flake_go_full" "${tag%%-*}" | sort -V | head -n 1) != "$flake_go_full" ]]; then
+				report "$df uses $image, older than the flake's Go $flake_go_full"
+			fi
+		fi
 	done < <(grep -Eio '(^|[[:space:]])(golang|node):[0-9][^[:space:]@]*' "$df" | tr -d ' \t' | sort -u)
+
+	# Every base image by digest (hard rule 4); a stage name needs none.
+	stages=" "
+	while read -r -a words; do
+		((${#words[@]} >= 2)) && [[ ${words[0],,} == from ]] || continue
+		from_image=""
+		for ((i = 1; i < ${#words[@]}; i++)); do
+			[[ ${words[i]} == --* ]] && continue
+			from_image=${words[i]}
+			break
+		done
+		if [[ ${words[-2],,} == as ]]; then
+			stage=${words[-1]}
+		else
+			stage=""
+		fi
+		if [[ $stages != *" $from_image "* && $from_image != *@sha256:* ]]; then
+			report "$df: FROM $from_image is not pinned by digest"
+		fi
+		[[ -n $stage ]] && stages+="$stage "
+	done <"$df"
+
+	# The Dockerfile fetches pnpm itself; it must be the workspace's.
+	if grep -q 'PNPM_VERSION' "$df"; then
+		df_pnpm=$(sed -nE 's/^ARG PNPM_VERSION=([^[:space:]]+).*/\1/p' "$df")
+		if [[ "pnpm@$df_pnpm" != "$pm" ]]; then
+			report "$df fetches pnpm '$df_pnpm' but package.json packageManager is '$pm'"
+		fi
+	fi
 done
 
 # 3. SDK and CLI pins

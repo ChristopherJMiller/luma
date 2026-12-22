@@ -40,7 +40,7 @@ Everything runs inside the flake: `nix develop -c make <target>`.
 | `test`, `test-go`, `test-ts` | `go test -race -count=1 ./...`; `pnpm -r test` (never runs spike files) |
 | `check-hygiene`, `check-versions`, `check-chart-sync` | repo hygiene; toolchain and SDK/CLI pin agreement; chart copies of `agents/` |
 | `vulncheck` | govulncheck |
-| `build`, `images`, `chart-test` | build, images, chart render tests |
+| `build`, `images`, `image-check`, `chart-test` | build; the core, conductor and smokescreen images (`DOCKER_BUILD_FLAGS=--network=host` where the docker bridge has no DNS); their tests; chart render tests |
 | `e2e`, `e2e-up`, `e2e-down` | the kind suite and its cluster |
 | `gateway-spike`, `sdk-spike`, `transcript-fixture` | Spike G, Spike S, the synthetic CLI transcript |
 | `fakeanthropic` | build `bin/fakeanthropic` (Spike S and the conductor's integration tests run it) |

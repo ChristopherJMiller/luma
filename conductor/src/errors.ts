@@ -1,13 +1,13 @@
-import { readFileSync } from 'node:fs'
 import type { LinkError } from '@luma/protocol'
+import bindingFile from '../../protocol/fixtures/binding-error.txt?raw'
 
 /**
- * S9. The binding-error substring, read from its one hand-written file and
- * typed nowhere else. Read at load, so a conductor without the file fails at
- * start, not at its first binding error (Task 25 ships the file at this path
- * relative to the compiled module).
+ * S9. The binding-error substring, from its one hand-written file and typed
+ * nowhere else. Imported as text, so the build inlines it (Task 25,
+ * rolldown.config.ts): a bundle without it cannot be built, and the image
+ * needs no copy of the file.
  */
-export const BINDING_TEXT = readFileSync(new URL('../../protocol/fixtures/binding-error.txt', import.meta.url), 'utf8').trim()
+export const BINDING_TEXT = bindingFile.trim()
 if (BINDING_TEXT === '') throw new Error('protocol/fixtures/binding-error.txt is empty')
 
 /** An upstream spend limit, workspace or organization (Spike S11's text). */

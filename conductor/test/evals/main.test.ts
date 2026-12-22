@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { GoldenTask } from '../../src/evals/golden'
-import { type Case, DEFAULT_EVALS_DIR, goldenTier, parseArgs, plan, runCases, UsageError } from '../../src/evals/main'
+import { type Case, DEFAULT_EVALS_DIR, goldenTier, parseArgs, plan, run, runCases, UsageError } from '../../src/evals/main'
 import type { SuiteContext } from '../../src/evals/replay'
 import { newLogger } from '../../src/log'
 import { LogCapture } from '../linkcore'
@@ -38,6 +38,18 @@ describe('evals arguments', () => {
     ]) {
       expect(() => parseArgs(argv), argv.join(' ')).toThrow(UsageError)
     }
+  })
+
+  it('--help prints the usage and exits 0 without any configuration', async () => {
+    const logs = new LogCapture()
+    for (const flag of ['--help', '-h']) {
+      const printed: string[] = []
+      expect(await run([flag], { env: {}, log: newLogger(logs), out: (t) => printed.push(t) })).toBe(0)
+      expect(printed).toEqual(['usage: main.js run --suite nightly|gate|weekly|guard [--evals-dir <dir>]... [--gateway <url>] [--redirect-probe <url>]\n'])
+    }
+    expect(logs.lines).toEqual([])
+    // Anything else still needs a suite and the environment.
+    expect(await run(['--help', 'run'], { env: {}, log: newLogger(logs), out: () => {} })).toBe(2)
   })
 })
 

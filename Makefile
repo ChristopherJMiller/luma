@@ -105,8 +105,9 @@ check-chart-sync: ## Chart copies of agents/ equal the originals (Task 26a).
 	@echo "check-chart-sync: not yet implemented (Task 26a)"
 
 .PHONY: vulncheck
-vulncheck: ## Known vulnerabilities in code Luma calls (govulncheck).
+vulncheck: ## Known vulnerabilities in code Luma calls (govulncheck), and in the smokescreen it builds.
 	govulncheck ./...
+	govulncheck -C hack/smokescreen github.com/stripe/smokescreen
 
 ##@ Build
 
@@ -114,9 +115,42 @@ vulncheck: ## Known vulnerabilities in code Luma calls (govulncheck).
 build: ## Build every Go package, version-stamped.
 	go build -ldflags '$(LDFLAGS)' ./...
 
+# Images (Task 25), loaded into the local docker as <name>:$(IMAGE_TAG), with
+# the same version stamp as `make build`.
+# DOCKER_BUILD_FLAGS adds flags to every build: --platform=linux/arm64, or
+# --network=host where the docker bridge has no DNS.
+IMAGE_TAG ?= dev
+LUMA_IMAGE_CORE ?= luma-core:$(IMAGE_TAG)
+LUMA_IMAGE_CONDUCTOR ?= luma-conductor:$(IMAGE_TAG)
+LUMA_IMAGE_SMOKESCREEN ?= luma-smokescreen:$(IMAGE_TAG)
+LUMA_IMAGE_FAKEANTHROPIC ?= luma-fakeanthropic:$(IMAGE_TAG)
+DOCKER_BUILD_FLAGS ?=
+DOCKER_BUILD = docker buildx build --load $(DOCKER_BUILD_FLAGS) --build-arg 'LDFLAGS=$(LDFLAGS)'
+
+.PHONY: image-core
+image-core: ## The core image: luma-core and the PWA.
+	$(DOCKER_BUILD) --target core -t $(LUMA_IMAGE_CORE) .
+
+.PHONY: image-conductor
+image-conductor: ## The conductor image: dist/main.js, dist/evals/main.js, then the CLI as the last layer.
+	$(DOCKER_BUILD) --target conductor -t $(LUMA_IMAGE_CONDUCTOR) .
+
+.PHONY: image-smokescreen
+image-smokescreen: ## The smokescreen image (stripe/smokescreen, built from source).
+	$(DOCKER_BUILD) --target smokescreen -t $(LUMA_IMAGE_SMOKESCREEN) .
+
+.PHONY: image-fakeanthropic
+image-fakeanthropic: ## The fakeanthropic image (e2e only; never published).
+	$(DOCKER_BUILD) --target fakeanthropic -t $(LUMA_IMAGE_FAKEANTHROPIC) .
+
 .PHONY: images
-images: ## Build the core, conductor and smokescreen images.
-	@echo "images: not yet implemented (Task 25)"
+images: image-core image-conductor image-smokescreen ## Build the core, conductor and smokescreen images.
+
+.PHONY: image-check
+image-check: ## The image tests, against the images `make images` built.
+	LUMA_IMAGE_CORE='$(LUMA_IMAGE_CORE)' LUMA_IMAGE_CONDUCTOR='$(LUMA_IMAGE_CONDUCTOR)' \
+	LUMA_IMAGE_SMOKESCREEN='$(LUMA_IMAGE_SMOKESCREEN)' \
+	go test -tags image -count=1 -timeout 15m -v ./test/image/
 
 .PHONY: chart-test
 chart-test: ## Render and assert on the Helm chart.

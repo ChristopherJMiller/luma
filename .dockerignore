@@ -1,0 +1,26 @@
+# An allowlist: the build context holds only what the Dockerfile copies.
+*
+!go.mod
+!go.sum
+!core/
+!test/fakeanthropic/
+!hack/npm-fetch.sh
+!hack/smokescreen/
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!.npmrc
+!packages/protocol/
+!protocol/fixtures/binding-error.txt
+!conductor/
+!web/
+
+# Never installed or built output, tests or spikes.
+**/node_modules
+**/dist
+**/*_test.go
+**/testdata
+packages/protocol/test/
+conductor/test/
+conductor/spike/
+web/test/

@@ -140,8 +140,47 @@ jobs:
       - name: Spike S
         run: nix develop -c bash -c 'pnpm install --frozen-lockfile && go mod verify && make sdk-spike'
 
-  # Added by later tasks, and then listed in ci-ok's needs:
-  #   image          Task 25
+  # Task 25: the core, conductor and smokescreen images for arm64 and amd64,
+  # with the flake's buildx on the runner's docker. Every builder stage runs
+  # on the runner and cross-compiles, so arm64 needs no emulation. Then the
+  # image tests against the amd64 images. Nothing is pushed: publishing is
+  # Task 29's, and never in ci-ok.
+  image:
+    name: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31.11.2
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+
+      # Restore only: the check job saves these caches.
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.nix', 'flake.lock') }}
+          save: false
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'flake.lock') }}
+          restore-keys: go-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Images (arm64)
+        run: nix develop -c make images IMAGE_TAG=arm64 DOCKER_BUILD_FLAGS=--platform=linux/arm64
+
+      - name: Images (amd64) and the image tests
+        run: nix develop -c make images image-check
+
+  # Added by Task 28a, and then listed in ci-ok's needs:
   #   e2e            Task 28a
 
   # The single required check (main ruleset). `needs` skips a job whose
@@ -153,7 +192,7 @@ jobs:
     # Final: [check, gateway-spike, sdk-spike, image, e2e]. A needs on a job
     # that does not exist is an actionlint error, so each is added by the task
     # that adds the job (see the list above).
-    needs: [check, gateway-spike, sdk-spike]
+    needs: [check, gateway-spike, sdk-spike, image]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

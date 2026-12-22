@@ -169,6 +169,8 @@ export interface RunDeps {
   log: Logger
   /** Core retries' sleep, for tests. */
   core?: CoreClientOptions
+  /** Where `--help` prints; stdout by default. */
+  out?: (text: string) => void
 }
 
 const pkg = createRequire(import.meta.url)('../../package.json') as { dependencies: Record<string, string> }
@@ -177,11 +179,16 @@ const pkg = createRequire(import.meta.url)('../../package.json') as { dependenci
  * The evals entrypoint: parse, configure (C6), run the suite's cases in
  * order, report the run to Core (C10) and return the exit code: 2 for bad
  * arguments or config, 1 for any failed result or a failed report, else 0.
+ * `--help` prints the usage and returns 0 (Task 25's image test runs it).
  * A missing or empty golden mount fails gate and weekly before anything is
  * spent, and is still reported.
  */
 export async function run(argv: readonly string[], deps: RunDeps): Promise<number> {
   const { log } = deps
+  if (argv.length === 1 && (argv[0] === '--help' || argv[0] === '-h')) {
+    ;(deps.out ?? ((t) => process.stdout.write(t)))(`${USAGE}\n`)
+    return 0
+  }
   let args: RunArgs
   let cfg: ReturnType<typeof loadEvalsConfig>
   try {
