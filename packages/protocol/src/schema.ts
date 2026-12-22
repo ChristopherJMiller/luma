@@ -395,6 +395,7 @@ const HOST_SPEC_SHAPE = {
   root_id: str,
   person: obj({ ref: str } satisfies Spec<HostSpec['person']>),
   agent: obj(AGENT_SPEC_SHAPE),
+  tier: str,
   model: str,
   helper_model: str,
   effort: str,

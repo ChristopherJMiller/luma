@@ -18,6 +18,7 @@
       "memory": "none",
       "tier_binding": {"model": "claude-sonnet-5-5", "effort": "medium", "cache_ttl": "1h", "pdf_max_pages": 100}
     },
+    "tier": "smart",
     "model": "claude-sonnet-5-5",
     "helper_model": "claude-haiku-5-5",
     "effort": "medium",

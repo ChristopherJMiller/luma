@@ -420,7 +420,7 @@ func (a *actor) hostSpec(ctx context.Context) (protocol.HostSpec, error) {
 		return protocol.HostSpec{}, err
 	}
 	return protocol.HostSpec{
-		SessionID: a.id, RootID: a.sess.RootID, Person: protocol.HostPerson{Ref: ref}, Agent: a.spec,
+		SessionID: a.id, RootID: a.sess.RootID, Person: protocol.HostPerson{Ref: ref}, Agent: a.spec, Tier: a.sess.Tier,
 		Model: a.sess.Model, HelperModel: a.sess.HelperModel, Effort: a.sess.Effort, CacheTTL: a.sess.CacheTTL,
 		Workspace: a.sess.APIWorkspace, Source: a.sess.Source, Timezone: a.s.cfg.Location.String(),
 		ProfileContext: a.sess.ProfileSnapshot, WebfetchDenyDomains: slices.Clone(a.s.cfg.WebFetchDenyDomains),

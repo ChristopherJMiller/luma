@@ -789,7 +789,7 @@ func TestHostSpecCarriesRefNotName(t *testing.T) {
 			t.Errorf("host.open carries %q", leak)
 		}
 	}
-	if spec.SessionID != ses.ID || spec.RootID != ses.ID || spec.Agent.ID != "luma" || spec.Model != "claude-haiku-5-5" ||
+	if spec.SessionID != ses.ID || spec.RootID != ses.ID || spec.Agent.ID != "luma" || spec.Tier != "fast" || spec.Model != "claude-haiku-5-5" ||
 		spec.HelperModel != "claude-haiku-5-5" || spec.Effort != "low" || spec.CacheTTL != "1h" ||
 		spec.Workspace != "interactive" || spec.Source != "web" || spec.Timezone != "America/Los_Angeles" ||
 		!reflect.DeepEqual(spec.WebfetchDenyDomains, []string{"deny.example"}) {

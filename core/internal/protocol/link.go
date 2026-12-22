@@ -364,6 +364,7 @@ type HostSpec struct {
 	RootID              string     `json:"root_id"`
 	Person              HostPerson `json:"person"`
 	Agent               AgentSpec  `json:"agent"`
+	Tier                string     `json:"tier"` // fast | smart | deep: the gateway's x-luma-tier
 	Model               string     `json:"model"`
 	HelperModel         string     `json:"helper_model"`
 	Effort              string     `json:"effort"`

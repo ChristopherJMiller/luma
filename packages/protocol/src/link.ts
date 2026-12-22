@@ -1,3 +1,4 @@
+import type { Tier } from './api'
 import type { ErrorCode, ErrorInfo } from './errors'
 import type { ContentBlock, MessagePart } from './events'
 
@@ -79,6 +80,8 @@ export interface HostSpec {
   /** The opaque person ref only (P21). */
   person: { ref: string }
   agent: AgentSpec
+  /** The session's tier: the gateway's x-luma-tier label. */
+  tier: Tier
   model: string
   helper_model: string
   effort: string

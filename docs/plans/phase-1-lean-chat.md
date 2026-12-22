@@ -392,11 +392,12 @@ A `turn_result` that arrives in time ends the turn normally and cancels both. Af
 
 **HostSpec:**
 ```
-{session_id, root_id, person:{ref}, agent: AgentSpec, model, helper_model, effort, cache_ttl:"5m"|"1h",
+{session_id, root_id, person:{ref}, agent: AgentSpec, tier:"fast"|"smart"|"deep", model, helper_model, effort, cache_ttl:"5m"|"1h",
  workspace:"interactive"|"ci", source:"web"|"ci", timezone, profile_context: string, webfetch_deny_domains: string[],
  resume: null|{sdk_session_id, fork?:{at_sdk_uuid}, baseline_totals?: Totals}}
 ```
 - `workspace` is the session's **`api_workspace`** (the gateway route and Anthropic workspace), not the sandbox `workspace`, which is `none` in phase 1 (S5).
+- `tier` is the session's tier. The conductor sends it as `x-luma-tier`, the gateway's `tier` label (Task 16); nothing else in the spec names it.
 - `helper_model` is the session's stored `helper_model` (S11). `profile_context` is the stored `profile_snapshot`, already fenced (S13).
 - `resume` is set on **every** `host.open` of a session with an `sdk_session_id`: `{sdk_session_id, baseline_totals: last_totals}` (S2). A fork gets `{sdk_session_id: <the owner of the last assistant message before M>, fork: {at_sdk_uuid: <its sdk_uuid>}, baseline_totals: <the owner's last_totals>}` **on every open until its own `sdk_session_id` is reported**, not only the first (a reopen before then, such as the idle-eviction resend, forks again); after that it resumes its own session like any other (Task 11). `resume` is null only for a fresh session, including a fork with nothing resumable before M.
 - `baseline_totals` stays optional (Spike S6 found `TOTALS_ENTRY_TYPE = 'cost-state'`), and it is **never the host's delta baseline**. The baseline is the latest `cost-state` entry of the transcript the host loads, or zero when there is none. A SIGKILL writes no `cost-state`, so the CLI restores the one from before the kill: Core's last totals would make the next delta negative, and would undercount a session killed before its first clean close.

@@ -26,6 +26,7 @@
       "memory": "person",
       "tier_binding": {"model": "claude-haiku-5-5", "effort": "low", "cache_ttl": "1h", "auto_compact_window": 100000, "auto_compact_pct": 85, "pdf_max_pages": 20}
     },
+    "tier": "fast",
     "model": "claude-haiku-5-5",
     "helper_model": "claude-haiku-5-5",
     "effort": "low",
