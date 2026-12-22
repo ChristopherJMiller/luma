@@ -21,6 +21,8 @@ export interface LumaThreadExtras {
   readonly ended: SocketEnd | null
   /** The tree could not be read, or a send, fork or stop failed. */
   readonly problem: ApiError | null
+  /** The month's budget (GET /v1/me), held apart from the tree so a new chat has it too. */
+  readonly budget: BudgetStatus | null
 }
 
 export const isLumaExtras = (x: unknown): x is LumaThreadExtras => typeof x === 'object' && x !== null && (x as { kind?: unknown }).kind === 'luma'
@@ -162,7 +164,10 @@ export function useLumaThread(rootId: string | undefined, o: LumaThreadOptions =
 
   const runtimeRef = useRef<AssistantRuntime | null>(null)
   const repository = useMemo(() => (tree === null ? EMPTY : toRepository(tree)), [tree])
-  const extras = useMemo<LumaThreadExtras>(() => ({ kind: 'luma', rootId: shown ?? undefined, tree, connection, ended, problem }), [shown, tree, connection, ended, problem])
+  const extras = useMemo<LumaThreadExtras>(
+    () => ({ kind: 'luma', rootId: shown ?? undefined, tree, connection, ended, problem, budget: state.budget }),
+    [shown, tree, connection, ended, problem, state.budget],
+  )
   const isNew = rootId === undefined && createdRoot === null
 
   const runtime = useExternalStoreRuntime<ThreadMessage>({

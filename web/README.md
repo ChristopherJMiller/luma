@@ -45,6 +45,11 @@ devDependencies (only its CSS is used, at build).
   (`src/components/AttachButtons.tsx`) replace it. A `ComposerNotice`
   slot renders under the composer's attachments; Luma lists refused
   files there, because assistant-ui shows why only in a hover tooltip.
+- `elements/thread.aui.tsx` (Task 24): a `Text` slot renders an assistant
+  message's text parts (default `MarkdownText`); Luma passes its inert
+  `Markdown`.
+- `elements/markdown-text.tsx` (Task 24): `defaultComponents` is exported,
+  so `src/components/Markdown.tsx` keeps its styling.
 - `elements/follow-up-suggestions.aui.tsx`: `custom` is passed only when
   set (`exactOptionalPropertyTypes`).
 
@@ -81,6 +86,18 @@ then `pnpm install` and `make check-versions`.
   - two upload at a time;
   - a removed file is deleted, or never sent;
   - a message sends its files' server ids in order (`test/attachments.test.ts`, `test/onnew.test.ts`).
+- Tool parts render as Luma's cards (Task 24), in place rather than folded
+  into a group:
+  - a memory card's Keep and Discard act on the pending write of the same
+    session, turn, op and text (`test/toolcard.test.tsx`);
+  - a reply's markdown is inert: raw HTML is text, only http(s) and mailto
+    links (in a new tab, `noopener noreferrer`), and images are links that are
+    never fetched (`test/markdown.test.tsx`);
+  - the profile saves at the version it read, and its counter counts UTF-8
+    bytes (`test/profile.test.tsx`);
+  - the footer and retention note are exact copy (S20).
+- Tests that render React set `// @vitest-environment happy-dom` and use
+  `test/dom.tsx`; the rest run in node.
 - Only `luma.ui` (UI preferences, `src/app/prefs.ts`) goes into
   localStorage. A source scan fails on any other browser storage
   (`test/storage.test.ts`).

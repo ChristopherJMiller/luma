@@ -161,7 +161,8 @@ const reasoningDuration = (timing: ThreadGroupPart["timing"]) =>
  * conversation and have no registered UI render through it instead of the
  * tool group; without it they render like any other tool call.
  * `ComposerExtra` renders at the start of the composer's action row.
- * `ComposerNotice` renders under the composer's attachments.
+ * `ComposerNotice` renders under the composer's attachments. `Text`
+ * renders an assistant message's text parts (default `MarkdownText`).
  */
 export type ThreadComponents = {
   AssistantMessage?: ComponentType | undefined;
@@ -177,6 +178,7 @@ export type ThreadComponents = {
   TaskGroup?: ComponentType<{ group: ThreadGroupPart }> | undefined;
   ComposerExtra?: ComponentType | undefined;
   ComposerNotice?: ComponentType | undefined;
+  Text?: ComponentType | undefined;
 };
 
 const messageGroupBy = groupPartByType({
@@ -751,6 +753,7 @@ const AssistantMessage: FC = () => {
     ToolGroup,
     ReasoningGroup,
     TaskGroup: TaskGroupComponent,
+    Text: TextComponent = MarkdownText,
   } = useContext(ThreadComponentsContext);
   const groupBy = TaskGroupComponent ? taskAwareGroupBy : messageGroupBy;
 
@@ -804,7 +807,7 @@ const AssistantMessage: FC = () => {
                 );
               }
               case "text":
-                return <MarkdownText />;
+                return <TextComponent />;
               case "reasoning":
                 return <Reasoning {...part} />;
               case "tool-call":

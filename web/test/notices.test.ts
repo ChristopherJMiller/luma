@@ -12,6 +12,7 @@ const base = (o: Partial<LumaThreadExtras> = {}): LumaThreadExtras => ({
   connection: 'open',
   ended: null,
   problem: null,
+  budget: null,
   ...o,
 })
 

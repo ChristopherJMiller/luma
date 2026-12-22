@@ -32,6 +32,8 @@ import {
   EVENT_FIELD,
   LINK_FRAME_FIELD,
   decodeAttachment,
+  decodeMemoryWrite,
+  decodeProfile,
   decodeClientEvent,
   decodeErrorInfo,
   decodeEvalSpec,
@@ -469,6 +471,20 @@ describe('decodeTree and decodeSendResult', () => {
     const r = load('client', 'send-result.json') as { message: Record<string, unknown> }
     const { content: _c, ...noContent } = r.message
     expect(() => decodeSendResult({ message: noContent })).toThrow(/content/)
+  })
+})
+
+// The PWA's profile page and memory cards read Core's answers through these (Task 24).
+describe('decodeProfile and decodeMemoryWrite', () => {
+  it('profile.json and memory-write.json decode unchanged; a missing field is rejected', () => {
+    const p = load('client', 'profile.json')
+    expect(decodeProfile(p)).toEqual(p)
+    const w = load('client', 'memory-write.json')
+    expect(decodeMemoryWrite(w)).toEqual(w)
+    const { version: _v, ...noVersion } = p as Record<string, unknown>
+    expect(() => decodeProfile(noVersion)).toThrow(/version/)
+    const { text: _t, ...noText } = w as Record<string, unknown>
+    expect(() => decodeMemoryWrite(noText)).toThrow(/text/)
   })
 })
 

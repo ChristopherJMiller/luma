@@ -2721,6 +2721,53 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
       - a fixture: `event-message-completed.json`, round-tripped in Go and TS.
     - `convert` turns a finished tool into `result: ToolResult {text?, is_error}`.
     - It landed as its own commit before the cards.
+  - **Tool rendering.**
+    - The vendored Thread's `ToolFallback` slot plays the role of `components.tools.Fallback`, and takes `ToolCard`.
+    - Its `ToolGroup` slot takes `ToolCards`, which shows the cards in place. assistant-ui folds consecutive tool calls into a closed "4 tool calls" group, which hid the memory card's Keep and Discard (seen in the browser).
+    - Each card is a plain-props view (`ToolCardView`, `MemoryCardView`) with a thin wrapper that reads the runtime:
+      - the message's `metadata.custom` `{sessionId, turnId}`;
+      - the tree's `pendingWrites`, from the thread's extras.
+    - The card logic is `runtime/memory.ts` (`memoryCardOf`, `decideWrite`, `decisionCopy`), and `CardShell.tsx` is the shared frame.
+  - **Copy the plan did not give:**
+    - **Running:** "Remembering: {fact}" and "Forgetting: {text}".
+    - **Held but no longer pending** (decided in the card, elsewhere, or before a reload): "Luma asked to remember: {fact}" and "Luma asked to forget: {text}", with no buttons. A decision made in the card adds "Kept." or "Discarded.".
+    - **Keep refused with 409 `memory_full`:** "Your profile is full. Make room on the profile page, then keep this." C3's own copy speaks to the model.
+    - **A 404:** "This was already decided."
+    - **An unknown tool:** "Used {name}". A failed tool keeps its copy and adds a red mark labelled "Failed".
+  - **WebFetch:** the card shows 47 characters, then "…" (48 in all). A URL that short or shorter is plain text, and it is never a link.
+  - **Markdown:**
+    - `Markdown.tsx` is `MarkdownTextPrimitive` with the vendored `defaultComponents` (a hand edit exports them), `a` and `img` overrides, and a `urlTransform` that keeps only absolute `http:`, `https:` and `mailto:` URLs. A relative link such as `/v1/…` is text too.
+    - Raw HTML: react-markdown (under `@assistant-ui/react-markdown` 0.14.23) already shows it as text without `rehype-raw`. A remark plugin for it was dropped after a mutation showed it changed nothing; the test pins the behavior.
+    - A hand-edited `Text` slot in the Thread renders a reply's text through `Markdown`.
+  - **Profile page:**
+    - **Save:** 409 shows the plan's copy and a Reload button. The counter counts UTF-8 bytes (`TextEncoder`), and Save is off over 6000.
+    - **Delete** asks once more ("Delete everything").
+    - **Pending writes** have Keep and Discard. A forget lists the held lines it would remove (S59).
+    - **After a decision** the profile is read again. An unedited draft follows Core; an edited one stays at its old version, so its save truthfully hits 409.
+    - **Copy:** "What Luma knows about you. It reads this at the start of each chat." and, for incognito, "In an Incognito chat, Luma neither reads nor changes this profile."
+  - **Disclosures:** the footer sits under the thread; the retention note is on the profile page.
+  - **The budget banner** sits above the thread. It shows `budget_warning` past the warning line and C3 `budget_exhausted` once the budget is spent; the plan named only the warning. `LumaThreadExtras` gains `budget`, so a new chat has it too.
+  - **Tests:**
+    - `happy-dom` 21.0.4 is an exact dev dependency, enabled per file (`// @vitest-environment happy-dom`). There is no testing-library: `test/dom.tsx` drives React's own `act`, and vitest now includes `*.test.tsx`.
+    - New: `toolcard` (7 tests), `markdown` (5), `profile` (7, the disclosures included) and `budget` (1).
+    - `@luma/protocol` gains `decodeProfile` and `decodeMemoryWrite`.
+    - 27 mutations, all caught, including:
+      - a write matched without its turn, session or op;
+      - Keep calling reject;
+      - links to any scheme;
+      - no `rel`;
+      - images that load;
+      - a save at version 0;
+      - a counter of characters;
+      - a decision that drops an edited draft;
+      - a footer or retention note off by a word.
+  - **Checked in a browser.** The built PWA ran in headless Chromium, under Core's CSP, against the scratch mock extended with a tool turn, the memory and profile routes, and a budget at 82% (not committed). It showed:
+    - the banner "Luma has used 82% of this month's budget." and the footer;
+    - four cards in place: WebSearch, a WebFetch truncated and expanded on tap, the memory card with Keep and Discard, and deep-think;
+    - the reply's raw HTML as text, a `javascript:` link as text, and the image as an "image: a fern" link, with **no request** for either image URL;
+    - Keep sent accept, and the card became "Luma asked to remember: Likes kites. Kept." once the write's event came;
+    - after a reload, the card still had its fact (the part's `result`);
+    - the profile page with the kept fact, a save at its version, the other turn's write waiting, and the incognito and retention notes.
 
 ### Stage 1D gate
 

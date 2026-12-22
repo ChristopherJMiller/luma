@@ -683,6 +683,18 @@ export function decodeSessionList(raw: unknown): SessionList {
   return raw as SessionList
 }
 
+/** Decodes GET, PUT and DELETE /v1/memory/profile. */
+export function decodeProfile(raw: unknown): Profile {
+  check(raw, obj(PROFILE_SHAPE), 'profile')
+  return raw as Profile
+}
+
+/** Decodes POST /v1/memory/writes/{id}/accept and /reject: the decided write. */
+export function decodeMemoryWrite(raw: unknown): MemoryWrite {
+  check(raw, obj(MEMORY_WRITE_SHAPE), 'memory write')
+  return raw as MemoryWrite
+}
+
 /** Decodes POST /v1/attachments: the stored upload. */
 export function decodeAttachment(raw: unknown): Attachment {
   check(raw, obj(ATTACHMENT_SHAPE), 'attachment')
