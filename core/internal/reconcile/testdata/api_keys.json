@@ -1,0 +1,12 @@
+{
+  "data": [
+    {"type": "api_key", "id": "apikey_01Gateway", "name": "luma-gateway", "created_at": "2026-12-22T03:00:00Z", "created_by": {"id": "user_01Owner", "type": "user"}, "expires_at": "2027-12-22T03:00:00Z", "key_type": "user", "partial_key_hint": "sk-ant-usr-AbC...wxYZ", "principal": {"type": "user_actor", "user_id": "user_01Owner"}, "scope": {"type": "workspace", "workspace_id": "wrkspc_01Default"}, "status": "active"},
+    {"type": "api_key", "id": "apikey_01GatewayOld", "name": "luma-gateway", "created_at": "2026-11-01T00:00:00Z", "created_by": {"id": "user_01Owner", "type": "user"}, "expires_at": null, "key_type": "user", "partial_key_hint": "sk-ant-usr-DeF...stUV", "principal": {"type": "user_actor", "user_id": "user_01Owner"}, "scope": {"type": "workspace", "workspace_id": "wrkspc_01Default"}, "status": "archived"},
+    {"type": "api_key", "id": "apikey_01Interactive", "name": "luma-gateway-interactive", "created_at": "2026-10-01T00:00:00Z", "created_by": {"id": "svac_01Luma", "type": "service_account"}, "expires_at": null, "key_type": "service_account", "partial_key_hint": "sk-ant-api03-GhI...pqRS", "principal": {"type": "service_account_actor", "service_account_id": "svac_01Luma"}, "scope": {"type": "workspace", "workspace_id": "wrkspc_01LumaInteractive"}, "status": "active"},
+    {"type": "api_key", "id": "apikey_01GatewayCi", "name": "luma-gateway-ci", "created_at": "2026-10-01T00:00:01Z", "created_by": {"id": "svac_01Luma", "type": "service_account"}, "expires_at": null, "key_type": "service_account", "partial_key_hint": "sk-ant-api03-JkL...mnOP", "principal": {"type": "service_account_actor", "service_account_id": "svac_01Luma"}, "scope": {"type": "workspace", "workspace_id": "wrkspc_01LumaCi"}, "status": "active"},
+    {"type": "api_key", "id": "apikey_01Laptop", "name": "laptop", "created_at": "2026-09-09T09:09:09Z", "created_by": {"id": "user_01Owner", "type": "user"}, "expires_at": "2026-12-31T00:00:00Z", "key_type": "user", "partial_key_hint": "sk-ant-usr-MnO...ghIJ", "principal": {"type": "user_actor", "user_id": "user_01Owner"}, "scope": {"type": "organization"}, "status": "active"}
+  ],
+  "has_more": false,
+  "first_id": "apikey_01Gateway",
+  "last_id": "apikey_01Laptop"
+}

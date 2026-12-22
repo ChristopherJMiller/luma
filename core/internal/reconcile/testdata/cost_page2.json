@@ -1,0 +1,9 @@
+{
+  "data": [
+    {"starting_at": "2026-10-14T00:00:00Z", "ending_at": "2026-10-15T00:00:00Z", "group": {"api_key_id": "apikey_01GatewayCi", "workspace_id": null, "model": null, "actor": null}, "cost": {"amount": "250.000000", "currency": "USD", "list_amount": "250.000000", "requests": 12}},
+    {"starting_at": "2026-10-14T00:00:00Z", "ending_at": "2026-10-15T00:00:00Z", "group": {"api_key_id": "apikey_01Gateway", "workspace_id": null, "model": null, "actor": null}, "cost": {"amount": "75.500000", "currency": "USD", "list_amount": "75.500000", "requests": 4}}
+  ],
+  "data_refreshed_at": "2026-10-15T04:02:11Z",
+  "has_more": false,
+  "next_page": null
+}

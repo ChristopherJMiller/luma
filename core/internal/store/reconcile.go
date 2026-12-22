@@ -45,7 +45,7 @@ func (s *Store) Reconciliations(ctx context.Context, day time.Time) ([]Reconcili
 }
 
 // LedgerUSDForDay sums one UTC day's ledger dollars for an api_workspace
-// ("interactive" | "ci"; reconcile maps luma-<x> to <x>, S5).
+// ("interactive" | "ci", or "" for both; C10's Targets table, S5).| "ci"; reconcile maps luma-<x> to <x>, S5).
 func (s *Store) LedgerUSDForDay(ctx context.Context, day time.Time, apiWorkspace string) (float64, error) {
 	d := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
 	return s.SpendBetween(ctx, d, d.AddDate(0, 0, 1), apiWorkspace)

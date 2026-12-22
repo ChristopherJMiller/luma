@@ -35,15 +35,23 @@ var sleep = func(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// Run reads the day's cost of each named workspace from the Admin API and
+// Target is one comparison: a name from Core's fixed table (Targets) and the
+// Console name of the gateway API key whose cost it compares.
+type Target struct{ Name, Key string }
+
+// Run reads the day's cost of each target's API key from the Admin API and
 // posts it to Core (C10). Core's 503 (a TokenReview that could not complete,
 // S43) is retried with backoff 1 s, 2 s, 4 s, 8 s, 16 s, or its Retry-After
 // when longer, re-reading tokenFile each time; any other non-2xx, or a sixth
 // 503, is an error. The Admin key is used only by c and goes nowhere else.
-func Run(ctx context.Context, c *AdminClient, core *http.Client, coreURL, tokenFile string, day time.Time, names []string) error {
+func Run(ctx context.Context, c *AdminClient, core *http.Client, coreURL, tokenFile string, day time.Time, targets []Target) error {
 	ctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
-	ids, err := c.WorkspaceIDs(ctx, names)
+	keys := make([]string, len(targets))
+	for i, t := range targets {
+		keys[i] = t.Key
+	}
+	ids, err := c.KeyIDs(ctx, keys)
 	if err != nil {
 		return err
 	}
@@ -52,8 +60,8 @@ func Run(ctx context.Context, c *AdminClient, core *http.Client, coreURL, tokenF
 		return err
 	}
 	body := protocol.UsageReconciliation{Day: day.UTC().Format(dayLayout), Workspaces: []protocol.ReconcileWorkspace{}}
-	for _, n := range names {
-		body.Workspaces = append(body.Workspaces, protocol.ReconcileWorkspace{Name: n, APIUSD: cost[n]})
+	for _, t := range targets {
+		body.Workspaces = append(body.Workspaces, protocol.ReconcileWorkspace{Name: t.Name, APIUSD: cost[t.Key]})
 	}
 	b, err := json.Marshal(body)
 	if err != nil {

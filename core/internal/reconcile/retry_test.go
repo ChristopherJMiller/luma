@@ -58,12 +58,12 @@ func adminWith(t *testing.T, f *flakyAdmin) (*AdminClient, *[]time.Duration) {
 }
 
 func TestAdminAPIRetries(t *testing.T) {
-	names := []string{"luma-ci"}
+	names := []string{"luma-gateway-ci"}
 	t.Run("a 429 waits for a longer Retry-After", func(t *testing.T) {
 		f := &flakyAdmin{statuses: []int{429, 200}, retry: "3"}
 		c, waits := adminWith(t, f)
-		ids, err := c.WorkspaceIDs(bg, names)
-		if err != nil || ids["luma-ci"] != "wrkspc_01LumaCi" || f.requests() != 2 {
+		ids, err := c.KeyIDs(bg, names)
+		if err != nil || ids["luma-gateway-ci"] != "apikey_01GatewayCi" || f.requests() != 2 {
 			t.Fatalf("ids=%v err=%v requests=%d", ids, err, f.requests())
 		}
 		if len(*waits) != 1 || (*waits)[0] != 3*time.Second {
@@ -73,7 +73,7 @@ func TestAdminAPIRetries(t *testing.T) {
 	t.Run("a 529 then a 500 back off 1 s then 2 s", func(t *testing.T) {
 		f := &flakyAdmin{statuses: []int{529, 500, 200}}
 		c, waits := adminWith(t, f)
-		if _, err := c.WorkspaceIDs(bg, names); err != nil || f.requests() != 3 {
+		if _, err := c.KeyIDs(bg, names); err != nil || f.requests() != 3 {
 			t.Fatalf("err=%v requests=%d", err, f.requests())
 		}
 		if len(*waits) != 2 || (*waits)[0] != time.Second || (*waits)[1] != 2*time.Second {
@@ -83,7 +83,7 @@ func TestAdminAPIRetries(t *testing.T) {
 	t.Run("a Retry-After past the cap waits 60 s", func(t *testing.T) {
 		f := &flakyAdmin{statuses: []int{429, 200}, retry: "3600"}
 		c, waits := adminWith(t, f)
-		if _, err := c.WorkspaceIDs(bg, names); err != nil {
+		if _, err := c.KeyIDs(bg, names); err != nil {
 			t.Fatal(err)
 		}
 		if len(*waits) != 1 || (*waits)[0] != 60*time.Second {
@@ -93,7 +93,7 @@ func TestAdminAPIRetries(t *testing.T) {
 	t.Run("six 429s fail after five retries", func(t *testing.T) {
 		f := &flakyAdmin{statuses: []int{429}}
 		c, waits := adminWith(t, f)
-		_, err := c.WorkspaceIDs(bg, names)
+		_, err := c.KeyIDs(bg, names)
 		if err == nil || !strings.Contains(err.Error(), "HTTP 429") || f.requests() != 6 {
 			t.Fatalf("err=%v requests=%d, want HTTP 429 after 6", err, f.requests())
 		}
@@ -113,7 +113,7 @@ func TestAdminAPIRetries(t *testing.T) {
 	t.Run("a 401 fails at once", func(t *testing.T) {
 		f := &flakyAdmin{statuses: []int{401}}
 		c, waits := adminWith(t, f)
-		_, err := c.WorkspaceIDs(bg, names)
+		_, err := c.KeyIDs(bg, names)
 		if err == nil || !strings.Contains(err.Error(), "HTTP 401") || f.requests() != 1 || len(*waits) != 0 {
 			t.Fatalf("err=%v requests=%d waits=%v", err, f.requests(), *waits)
 		}
@@ -125,7 +125,7 @@ func TestAdminAPIRetries(t *testing.T) {
 		f := &flakyAdmin{statuses: []int{503}}
 		c, _ := adminWith(t, f)
 		sleep = func(context.Context, time.Duration) error { return context.Canceled }
-		_, err := c.WorkspaceIDs(bg, names)
+		_, err := c.KeyIDs(bg, names)
 		if !errors.Is(err, context.Canceled) || f.requests() != 1 {
 			t.Fatalf("err=%v requests=%d, want context.Canceled after 1", err, f.requests())
 		}
@@ -141,7 +141,7 @@ func TestAdminRedirectNotFollowed(t *testing.T) {
 		mu.Lock()
 		hits++
 		mu.Unlock()
-		_, _ = w.Write([]byte(`{"data":[{"id":"wrkspc_1","name":"luma-ci"}],"has_more":false}`))
+		_, _ = w.Write([]byte(`{"data":[{"id":"apikey_1","name":"luma-gateway-ci","status":"active"}],"has_more":false}`))
 	}))
 	t.Cleanup(target.Close)
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -150,7 +150,7 @@ func TestAdminRedirectNotFollowed(t *testing.T) {
 	t.Cleanup(origin.Close)
 	hc := origin.Client()
 	c := &AdminClient{BaseURL: origin.URL, KeyFile: keyFile(t, fakeKey), HTTP: hc}
-	_, err := c.WorkspaceIDs(bg, []string{"luma-ci"})
+	_, err := c.KeyIDs(bg, []string{"luma-gateway-ci"})
 	if err == nil || !strings.Contains(err.Error(), "HTTP 302") {
 		t.Fatalf("err = %v, want HTTP 302", err)
 	}
@@ -175,12 +175,12 @@ func TestCostAmountsRejected(t *testing.T) {
 	} {
 		t.Run(tc.amount, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = w.Write([]byte(`{"data":[{"results":[{"currency":"USD","amount":"` + tc.amount +
-					`","workspace_id":"wrkspc_c"}]}],"has_more":false}`))
+				_, _ = w.Write([]byte(`{"data":[{"starting_at":"2026-10-14T00:00:00Z","group":{"api_key_id":"apikey_c"},"cost":{"currency":"USD","amount":"` + tc.amount +
+					`"}}],"data_refreshed_at":"2026-10-15T04:00:00Z","has_more":false,"next_page":null}`))
 			}))
 			defer srv.Close()
 			c := &AdminClient{BaseURL: srv.URL, KeyFile: keyFile(t, fakeKey), HTTP: srv.Client()}
-			_, err := c.DailyCost(bg, time.Date(2026, 10, 14, 0, 0, 0, 0, time.UTC), map[string]string{"luma-ci": "wrkspc_c"})
+			_, err := c.DailyCost(bg, time.Date(2026, 10, 14, 0, 0, 0, 0, time.UTC), map[string]string{"luma-gateway-ci": "apikey_c"})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want one containing %q", err, tc.want)
 			}
@@ -219,7 +219,7 @@ func TestRunBoundedByTimeout(t *testing.T) {
 	c, _ := newAdmin(t)
 	start := time.Now()
 	err := Run(bg, c, core.Client(), core.URL, keyFile(t, "tok-1"), time.Date(2026, 10, 14, 0, 0, 0, 0, time.UTC),
-		[]string{"luma-interactive", "luma-ci"})
+		targets)
 	end := time.Now()
 	if err != nil {
 		t.Fatal(err)

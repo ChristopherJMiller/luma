@@ -36,7 +36,7 @@ var (
 
 // The ledger row of an eval run's cost (S5): the ci person, source and
 // api_workspace, so the global budget counts it (P12) and the reconcile
-// compares it with luma-ci.
+// compares it with luma-ci (or luma-all, when one key serves both classes).
 const (
 	evalPerson = "ci"
 	evalAgent  = "evals"

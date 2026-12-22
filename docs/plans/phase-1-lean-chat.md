@@ -4,7 +4,7 @@
 
 **Status:** approved for execution 2026-10-21 (Chris: /goal), pre-flight rulings applied; Task 0 done (6eca2d1).
 
-*History:* draft v2 2026-10-18, revised after the adversarial reviews (coherence, security, deploy, caching/harness); final review round 2026-10-19 (login takes Google and Microsoft, each pinned per address, Task 8); pre-flight rulings S1–S23 applied 2026-10-21; spike rulings S24–S35 (Tasks 2–4: the fake's ignore list, gateway TLS and paths, SDK consequences) applied 2026-10-21; review rulings S36–S44 and the Tasks 2–8b review carries applied to the later tasks 2026-10-22 (see "Rulings").
+*History:* draft v2 2026-10-18, revised after the adversarial reviews (coherence, security, deploy, caching/harness); final review round 2026-10-19 (login takes Google and Microsoft, each pinned per address, Task 8); pre-flight rulings S1–S23 applied 2026-10-21; spike rulings S24–S35 (Tasks 2–4: the fake's ignore list, gateway TLS and paths, SDK consequences) applied 2026-10-21; review rulings S36–S44 and the Tasks 2–8b review carries applied to the later tasks 2026-10-22 (see "Rulings"); ruling S45 (usage reconcile per gateway API key) 2026-12-22.
 
 **Goal:** Chris chats with Luma from his Android phone and laptop. He gets streaming answers with web search, a memory profile he can edit, image/camera/PDF attachments, a history list and edit/regenerate branches. It is served by Luma Core (Go), the conductor (TypeScript, Claude Agent SDK) and a PWA (assistant-ui), and ships as one Helm chart with images pinned by digest.
 
@@ -41,7 +41,7 @@ Research behind the interfaces (checked 2026-10-18):
   - `promptCaching` unset means no markers (it is consumed only for Bedrock).
 - **smokescreen v0.1.0** `pkg/smokescreen/config_loader.go`: `allow_ranges`/`deny_ranges` (CIDR) and `allow_addresses`/`deny_addresses` (`IP[:PORT]`). **There is no destination-port policy**, so the WebFetch guard enforces ports.
 - **node-postgres:** `pg-connection-string` 2.14 treats `sslmode=require` as verify-full, and a connection string's ssl parameters overwrite the `ssl` option.
-- **Anthropic Admin API:** organization Usage & Cost reports (`/v1/organizations/cost_report`, `/v1/organizations/workspaces`).
+- **Anthropic Admin API:** the Usage and Cost Analytics API, cost per API key (`/v1/organizations/analytics/cost`, `/v1/organizations/api_keys`; S45).
 - **Kubernetes TokenReview** and projected ServiceAccount tokens (minimum `expirationSeconds` 600).
 - **Dex v2.46.0:** `storage.Client` (`allowedConnectors`) and `server/tokens/scopes.go`.
 - **assistant-ui `@assistant-ui/react@0.15.29`:** `external-store-adapter.ts`, `remote-thread-list/types.ts`, `adapters/attachment.ts`.
@@ -239,6 +239,7 @@ S1–S23 come from the pre-flight consistency scan (48 findings), S24–S35 from
 - **S42** (Task 8): an unsafe request with an empty body needs no `Content-Type` (Origin is the CSRF control). Touches C1 (done, 0c47977).
 - **S43** (Task 8b): internal 401/403/503 are status-only; 503 (with `Retry-After`) means the TokenReview could not complete and is retryable with backoff. Touches C10 (done, e3fa97c), 14b, 19c, 27.
 - **S44** (Task 8b): Task 26a's chart adds a NetworkPolicy admitting only the conductor, evals and reconcile pods to Core :8081 and only Traefik to :8080; inert on flannel until kube-network-policies (phase 4), defence in depth, never relied on. Touches C8, 26a, 26b, 28a.
+- **S45** (Task 14b, after the deploy's key setup, 2026-12-22): the usage reconcile reads cost **per gateway API key** from the Usage and Cost Analytics API (beta `analytics-usage-cost-2026-08-24`, `GET /v1/organizations/analytics/cost`, `group_by[]=api_key_id`, `api_key_ids[]` filter), the spec's grouping (§5.2.5), which the legacy cost report could not do. Keys are found by their Console name (`GET /v1/organizations/api_keys?status=active`); targets are `target=key name` pairs in `LUMA_RECONCILE_KEYS`. C10 gains the target `luma-all` (every ledger class) for an install with one key for both classes; it stands alone. A day whose `data_refreshed_at` is null or before the day's end fails the run, and the default day is two days back, because the API can take up to 24 h to land a day. Why: the deploy uses one personal key in the Default workspace, which other keys may share, so a workspace's cost is not Luma's. Touches C8 (`usageReconcile.keys`, `LUMA_RECONCILE_KEYS`), C10 (the target table), 14b (done), 26a, 29.
 
 **Deploy-seam rulings (2026-10-21),** from the deploy plan's pre-flight scan (luma-homeops `docs/superpowers/plans/2026-10-18-luma-phase1-deploy.md`, its D-numbers):
 - **D7:** the deploy plan's Task 3 starts from tag `stage-1a`. Touches cross-plan ordering, the Stage 1A gate.
@@ -452,7 +453,7 @@ A `turn_result` that arrives in time ends the turn normally and cancels both. Af
 - **`memory_writes`** `(id 'mem_<ulid>' pk, person_id, session_id null fk set null, turn_id, op remember|forget, text, matched text[] null, untrusted bool, held bool /* stored pending: waited for the person; added by migration 0002 (S58) */, status applied|pending|rejected, created_at, decided_at)`. Memory writes go only through `store.InMemoryTx` (the person's advisory lock, every write scoped to that person); the unscoped writers are test-only (Task 13 review)
 - **`cost_ledger`** `(id identity pk, session_id null fk set null, person_id, agent_id, tier, source, api_workspace /* interactive|ci */, model, turn_id, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, web_search_requests, cost_usd numeric(12,6), created_at)`, **unique `(turn_id, model)`** (migration 0003, Task 14 review): a turn's rows are written in one transaction with `ON CONFLICT DO NOTHING`, so a re-delivered turn, or an eval run posted again (its `turn_id` is `eval_<suite>_<finished_at>`, and its row is written even at $0), is counted once
 - **`usage_anomalies`** `(id identity pk, session_id null, turn_id, reason negative|oversized, payload jsonb, created_at)`
-- **`usage_reconciliations`** `(day date, workspace text /* the Anthropic workspace name, e.g. luma-ci */, api_usd numeric(12,6), ledger_usd numeric(12,6), created_at, pk(day, workspace))`
+- **`usage_reconciliations`** `(day date, workspace text /* the reconcile target (C10): luma-interactive, luma-ci or luma-all */, api_usd numeric(12,6), ledger_usd numeric(12,6), created_at, pk(day, workspace))`
 - **`eval_runs`** `(id pk, suite, sdk_version, cli_version, image, started_at, finished_at, passed, failed, cost_usd, results jsonb)`
 - **`settings`** `(key pk, value jsonb, updated_at)`, used by maintenance
 - **`sdk_transcript_entries`** `(project_key /* = root_id */, session_id /* = sdk session id */, subpath default '', seq bigint identity, uuid null, entry text, pk(project_key, session_id, subpath, seq))`, with a unique partial index on `(project_key, session_id, subpath, uuid) where uuid is not null`
@@ -518,7 +519,7 @@ people: {<id>: {display_name, tier: admin|family, household: bool, emails: {goog
 - **Mounted config:** `LUMA_CONFIG_DIR=/etc/luma/config` (`*.agent.md` + `models.yaml`, watched), `LUMA_REGISTRY_FILE=/etc/luma/registry/registry.yaml` (watched), `LUMA_WEB_DIR=/usr/share/luma/web`.
 - **Behaviour:** `LUMA_TIMEZONE=UTC`, `LUMA_BUDGET_MONTHLY_USD=200`, `LUMA_BUDGET_WARN_RATIO=0.8`, `LUMA_MAX_TURN_COST_USD=5`, `LUMA_EVAL_MAX_COST_USD=25`, `LUMA_WEBFETCH_DENY_DOMAINS` (comma-joined apexes; each also denies its subdomains), `LUMA_TURN_MAX_MINUTES=15` (a turn's wall-clock cap from `turn.send`, `sessions.Config.TurnMax`; S48).
 
-**`luma-core usage-reconcile`:** `LUMA_ANTHROPIC_ADMIN_KEY_FILE`, `LUMA_CORE_HTTP_URL=http://luma-core-internal:8081`, `LUMA_CORE_TOKEN_FILE`, `LUMA_RECONCILE_WORKSPACES=luma-interactive,luma-ci`, `LUMA_ANTHROPIC_API_URL=https://api.anthropic.com`.
+**`luma-core usage-reconcile`:** `LUMA_ANTHROPIC_ADMIN_KEY_FILE`, `LUMA_CORE_HTTP_URL=http://luma-core-internal:8081`, `LUMA_CORE_TOKEN_FILE`, `LUMA_RECONCILE_KEYS=luma-interactive=luma-gateway-interactive,luma-ci=luma-gateway-ci` (target=Console key name pairs; `luma-all=<key>` when one key serves both classes, S45), `LUMA_ANTHROPIC_API_URL=https://api.anthropic.com`.
 
 **Conductor** (`LUMA_IDLE_MINUTES` drives the idle-eviction timer, S4):
 - **Gateway and egress:** `LUMA_GATEWAY_URL` (e.g. `http://luma-gateway:8080/interactive`), `LUMA_GATEWAY_TOKEN` (that route's bearer only), `LUMA_EGRESS_PROXY=http://luma-egress-web:4750`.
@@ -585,7 +586,7 @@ The registries are created **before their first users** (S3): every Core descrip
 | `evals.{enabled,nightlySchedule,weeklySchedule,existingConfigMap}` | `false`, —, —, `""` | the **conductor image**, `command: ["/nodejs/bin/node"]`, `args: ["/app/dist/evals/main.js","run","--suite","<s>"]`. The deploy plan replaces `args` wholesale for one-off suites. Golden tasks come from the ConfigMap (empty → `files/evals`), **mounted at `/etc/luma/evals`** (`--evals-dir`'s default; S6). Env `LUMA_IMAGE` = the conductor image reference. |
 | `evals.resources`, `usageReconcile.resources` | req 100m/768Mi lim 1536Mi; req 10m/32Mi lim 128Mi | — (the deploy plan counts them in its capacity check) |
 | `evals.gateJob.render` | `false` | `true` (only with `helm template --show-only`) renders Job `luma-evals-gate`: the evals container plus a **native-sidecar gateway carrying only the `ci` route** |
-| `usageReconcile.{enabled,schedule,timeZone,workspaces}` | `false`, `"30 7 * * *"`, `Etc/UTC`, `[luma-interactive, luma-ci]` | CronJob `luma-usage-reconcile`, core image, **`command: ["/luma-core"]`, `args: ["usage-reconcile"]`** (default day: yesterday UTC). The deploy plan replaces `args` wholesale for a one-off day: `["usage-reconcile","--day","YYYY-MM-DD"]` (D10). |
+| `usageReconcile.{enabled,schedule,timeZone,keys}` | `false`, `"30 7 * * *"`, `Etc/UTC`, `{luma-interactive: luma-gateway-interactive, luma-ci: luma-gateway-ci}` (target → Console API key name, rendered as `LUMA_RECONCILE_KEYS`; S45) | CronJob `luma-usage-reconcile`, core image, **`command: ["/luma-core"]`, `args: ["usage-reconcile"]`** (default day: two days back, UTC; S45). The deploy plan replaces `args` wholesale for a one-off day: `["usage-reconcile","--day","YYYY-MM-DD"]` (D10). |
 | `usageReconcile.adminKeySecretName` | `luma-anthropic-admin` | key `ANTHROPIC_ADMIN_KEY` → file `/run/secrets/anthropic-admin/key`, **mounted by this CronJob only** |
 | `priorityClass` | `{create: true, name: luma-batch, value: -5}` | evals and reconcile pods only (P25) |
 | `serviceMonitor` | `{enabled: false, labels: {}}` | — |
@@ -630,7 +631,7 @@ turns:
 
 **Internal auth failures (S43).** Internal 401, 403 and 503 are status-only plain-text bodies (S41 style). 401: missing, malformed or oversized bearer, unauthenticated review, wrong audience. 403: unmapped ServiceAccount or a principal not allowed on the route. 503 (with `Retry-After`): the TokenReview could not complete (apiserver unreachable or erroring, review concurrency saturated); it is retryable with backoff.
 
-**Workspace mapping (S5),** a fixed table in Core: Anthropic workspace `luma-interactive` → `api_workspace = 'interactive'`, `luma-ci` → `'ci'`. Any other `name` → 422. `ledger_usd` = Σ `cost_ledger.cost_usd` over that `api_workspace` and the UTC day. `usage_reconciliations.workspace` stores the Anthropic name.
+**Target mapping (S5, S45),** a fixed table in Core: target `luma-interactive` → `api_workspace = 'interactive'`, `luma-ci` → `'ci'`, `luma-all` → every class (one gateway key serves both). Any other `name` → 422. `ledger_usd` = Σ `cost_ledger.cost_usd` over the target's classes and the UTC day. `usage_reconciliations.workspace` stores the target name; the wire field keeps its name, `workspaces`.
 
 ---
 
@@ -1596,15 +1597,16 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
 
 **Files:**
 - Create: `core/internal/reconcile/{client.go,run.go,handler.go,*_test.go}`, `core/internal/reconcile/testdata/{workspaces.json,cost_report_page1.json,cost_report_page2.json}`. The testdata is hand-written from the Admin API documentation's response shapes.
-- Modify: `core/cmd/luma-core/main.go` (created by Task 10; add subcommand `usage-reconcile [--day YYYY-MM-DD]`, default yesterday UTC), `docs/spikes/phase-1.md` (add §R; S12)
+- Modify: `core/cmd/luma-core/main.go` (created by Task 10; add subcommand `usage-reconcile [--day YYYY-MM-DD]`, default two days back, UTC, S45), `docs/spikes/phase-1.md` (add §R; S12)
 
 **Interfaces:**
 - Produces:
   ```go
-  type AdminClient struct { BaseURL string; KeyFile string; HTTP *http.Client }  // x-api-key from KeyFile (read per run), anthropic-version: 2023-06-01
-  func (c *AdminClient) WorkspaceIDs(ctx, names []string) (map[string]string, error)    // GET /v1/organizations/workspaces (paged)
-  func (c *AdminClient) DailyCost(ctx, day time.Time, ids map[string]string) (map[string]float64, error)  // GET /v1/organizations/cost_report?starting_at&ending_at&bucket_width=1d&group_by[]=workspace_id (paged; amounts in the documented unit, converted to USD). workspace_id, not the spec's api_key_id: a CLAUDE.md deviation (S23)
-  func Run(ctx, c *AdminClient, core *http.Client, coreURL, tokenFile string, day time.Time, names []string) error   // POSTs C10 usage-reconciliations
+  type AdminClient struct { BaseURL string; KeyFile string; HTTP *http.Client }  // x-api-key from KeyFile (read per run), anthropic-version: 2026-10-21; redirects never followed; 429/5xx/529 retried (S45)
+  func (c *AdminClient) KeyIDs(ctx, names []string) (map[string]string, error)    // GET /v1/organizations/api_keys?status=active (paged): Console key name -> apikey_ id; a missing or shared name fails
+  func (c *AdminClient) DailyCost(ctx, day time.Time, ids map[string]string) (map[string]float64, error)  // GET /v1/organizations/analytics/cost?starting_at&ending_at&time_bucket_width=1d&group_by[]=api_key_id&api_key_ids[] (beta header; paged, a 410 restarts; cents converted to USD; a day past data_refreshed_at fails). S45; first written against the legacy cost_report by workspace_id (S23)
+  type Target struct{ Name, Key string }   // a C10 target and its gateway key's Console name
+  func Run(ctx, c *AdminClient, core *http.Client, coreURL, tokenFile string, day time.Time, targets []Target) error   // POSTs C10 usage-reconciliations; the whole run is capped at 10 min
   func Handler(st *store.Store, m *metrics.Core) http.Handler   // behind internalauth "reconcile": maps each name by C10's fixed table (luma-interactive → interactive, luma-ci → ci; else 422), computes ledger_usd per (day, api_workspace), upserts, sets luma_usage_reconcile_* gauges
   func InitGauges(ctx context.Context, st *store.Store, m *metrics.Core) error   // at Core start: luma_usage_reconcile_* from the newest usage_reconciliations row per workspace (S7)
   ```
@@ -1614,14 +1616,14 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
 
 - [ ] **Step 1: Write failing tests:**
   - **Admin client** (`httptest` fake Admin API):
-    - `TestWorkspaceNamesResolved`, `TestMissingWorkspaceIsError`.
-    - `TestCostReportPagedAndSummed` (`has_more`/`next_page`).
+    - `TestKeyNamesResolved`, `TestMissingKeyIsError`, `TestTwoActiveKeysWithOneNameIsError` (S45; first `TestWorkspaceNamesResolved`, `TestMissingWorkspaceIsError`).
+    - `TestCostPagedAndSummed` (`has_more`/`next_page`), `TestCostDayMustBeComplete` (`data_refreshed_at`), `TestCostExpiredCursorRestarts` (410).
     - `TestCostUnitsConvertedToUSD` (the fixture's amounts → the expected dollars, typed in the test).
     - `TestAdminKeyReadFromFileAndNeverLogged`.
   - **Core endpoint:**
     - `TestHandlerRequiresReconcilePrincipal`.
     - `TestDriftComputedFromLedgerDay` (UTC day boundaries; both `drift_usd` and `drift_ratio` gauges set).
-    - `TestWorkspaceNameMapping` (S5): ledger rows with `api_workspace` `ci` give `luma-ci` its `ledger_usd`, and `luma-interactive` sums only `interactive` rows. An unknown name `luma-other` → 422.
+    - `TestWorkspaceNameMapping` (S5): ledger rows with `api_workspace` `ci` give `luma-ci` its `ledger_usd`, and `luma-interactive` sums only `interactive` rows; `luma-all` sums every row (S45). An unknown name `luma-other` → 422.
     - `TestUpsertIdempotent`.
     - `TestReconcileGaugesInitialisedFromDB` (S7): `InitGauges` sets `luma_usage_reconcile_last_success_timestamp_seconds` and each workspace's drift gauges from the newest rows.
   - **Run:** `TestRunRetriesCore503` (S43; fake clock): two 503s with `Retry-After: 1`, then 200 → success after three POSTs; six 503s → error; a 403 → error at once, no retry.

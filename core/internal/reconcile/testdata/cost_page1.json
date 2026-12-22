@@ -1,0 +1,10 @@
+{
+  "data": [
+    {"starting_at": "2026-10-14T00:00:00Z", "ending_at": "2026-10-15T00:00:00Z", "group": {"api_key_id": "apikey_01Interactive", "workspace_id": null, "model": null, "actor": null}, "cost": {"amount": "1384.750000", "currency": "USD", "list_amount": "1384.750000", "requests": 41}},
+    {"starting_at": "2026-10-14T00:00:00Z", "ending_at": "2026-10-15T00:00:00Z", "group": {"api_key_id": "apikey_01Laptop", "workspace_id": null, "model": null, "actor": null}, "cost": {"amount": "99999.000000", "currency": "USD", "list_amount": "99999.000000", "requests": 900}},
+    {"starting_at": "2026-10-14T00:00:00Z", "ending_at": "2026-10-15T00:00:00Z", "group": {"api_key_id": null, "workspace_id": null, "model": null, "actor": null}, "cost": {"amount": "7777.000000", "currency": "USD", "list_amount": "7777.000000", "requests": 3}}
+  ],
+  "data_refreshed_at": "2026-10-15T04:02:11Z",
+  "has_more": true,
+  "next_page": "page_abc123"
+}

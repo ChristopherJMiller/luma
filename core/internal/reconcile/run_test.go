@@ -15,6 +15,9 @@ import (
 
 // These tests replace the package-level sleep, so none is parallel.
 
+// targets is one gateway key per class, as the fixtures name them.
+var targets = []Target{{"luma-interactive", "luma-gateway-interactive"}, {"luma-ci", "luma-gateway-ci"}}
+
 type fakeCore struct {
 	mu       sync.Mutex
 	statuses []int // one per request, the last repeats
@@ -52,7 +55,7 @@ func runWith(t *testing.T, f *fakeCore) ([]time.Duration, error) {
 	t.Cleanup(core.Close)
 	c, _ := newAdmin(t)
 	tokFile := keyFile(t, "tok-1")
-	err := Run(bg, c, core.Client(), core.URL, tokFile, time.Date(2026, 10, 14, 0, 0, 0, 0, time.UTC), []string{"luma-interactive", "luma-ci"})
+	err := Run(bg, c, core.Client(), core.URL, tokFile, day14, targets)
 	return waits, err
 }
 
@@ -123,10 +126,25 @@ func TestRunRereadsTokenEachAttempt(t *testing.T) {
 	c, _ := newAdmin(t)
 	tokFile := keyFile(t, "tok-1")
 	sleep = func(context.Context, time.Duration) error { return os.WriteFile(tokFile, []byte("tok-2\n"), 0o600) }
-	if err := Run(bg, c, core.Client(), core.URL, tokFile, time.Date(2026, 10, 14, 0, 0, 0, 0, time.UTC), []string{"luma-ci"}); err != nil {
+	if err := Run(bg, c, core.Client(), core.URL, tokFile, day14, targets[1:]); err != nil {
 		t.Fatal(err)
 	}
 	if f.tokens[0] != "Bearer tok-1" || f.tokens[1] != "Bearer tok-2" {
 		t.Errorf("tokens = %q", f.tokens)
+	}
+}
+
+// One key for both classes: luma-all carries that key's cost alone.
+func TestRunPostsOneKeyForBoth(t *testing.T) {
+	f := &fakeCore{statuses: []int{200}}
+	core := httptest.NewServer(f)
+	t.Cleanup(core.Close)
+	c, _ := newAdmin(t)
+	if err := Run(bg, c, core.Client(), core.URL, keyFile(t, "tok-1"), day14, []Target{{"luma-all", "luma-gateway"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.bodies) != 1 || len(f.bodies[0].Workspaces) != 1 || f.bodies[0].Workspaces[0].Name != "luma-all" ||
+		!near(f.bodies[0].Workspaces[0].APIUSD, 0.755) {
+		t.Errorf("bodies = %+v, want luma-all at 0.755", f.bodies)
 	}
 }

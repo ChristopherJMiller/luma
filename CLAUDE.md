@@ -78,11 +78,13 @@ Decided in the phase-1 plan; the design doc does not describe them.
   only writes made in a turn that read untrusted content; injected text stays
   in context for every later turn, so a per-turn flag would let a write two
   turns later apply silently.
-- **Usage reconcile groups by workspace.** `luma-core usage-reconcile` reads
-  the Admin API cost report with `group_by[]=workspace_id`, not the spec's
-  `group_by=api_key_id` (section 5.2.5). The ledger records the workspace
-  (`api_workspace`: `interactive`, `ci`), which C10 maps to `luma-interactive`
-  and `luma-ci`, so the two compare directly.
+- **Usage reconcile compares each gateway key with its ledger classes (S45).**
+  `luma-core usage-reconcile` reads the Usage and Cost Analytics API (beta)
+  grouped by `api_key_id`, as the spec says (section 5.2.5), for the keys named
+  in `LUMA_RECONCILE_KEYS`. C10 maps target `luma-interactive` and `luma-ci` to
+  the ledger's `api_workspace` (`interactive`, `ci`), and `luma-all` to both,
+  for an install with one key. The spec has no `luma-all`, and the default day
+  is two days back (the API can take 24 h to land a day), not yesterday.
 - **AGENT.md `limits` gains web-search caps.** C5's `limits` adds
   `web_search_per_turn` and `web_search_per_session` (3 and 15) to the spec's
   `max_turns` and `max_tool_calls` (section 11). One WebSearch call can run up

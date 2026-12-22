@@ -17,11 +17,13 @@ import (
 	"github.com/ChristopherJMiller/luma/core/internal/store"
 )
 
-// APIWorkspaces is C10's fixed mapping (S5): Anthropic workspace name ->
-// the ledger's api_workspace.
-var APIWorkspaces = map[string]string{
+// Targets is C10's fixed mapping (S5): a reconcile target -> the ledger's
+// api_workspace it compares with, "" for every class. A target is the cost of
+// one gateway API key: one key per class, or one key for both (luma-all).
+var Targets = map[string]string{
 	"luma-interactive": "interactive",
 	"luma-ci":          "ci",
+	"luma-all":         "",
 }
 
 const (
@@ -34,7 +36,7 @@ const (
 // Handler serves POST /internal/v1/usage-reconciliations (C10), mounted
 // behind internalauth for the reconcile principal; it checks the principal
 // itself too. Every name is validated before anything is stored: an unknown
-// workspace name (or a negative or non-finite api_usd) is 422 and stores
+// target name (or a negative or non-finite api_usd) is 422 and stores
 // nothing. A re-post of the same (day, workspace) replaces its row.
 func Handler(st *store.Store, m *metrics.Core) http.Handler {
 	return handler(st, m, time.Now)
@@ -74,15 +76,15 @@ func handler(st *store.Store, m *metrics.Core, now func() time.Time) http.Handle
 			return
 		}
 		for _, ws := range req.Workspaces {
-			if _, ok := APIWorkspaces[ws.Name]; !ok || !(ws.APIUSD >= 0) || math.IsInf(ws.APIUSD, 0) {
-				slog.Info("reconcile: refused a workspace", "workspace_known", ok)
+			if _, ok := Targets[ws.Name]; !ok || !(ws.APIUSD >= 0) || math.IsInf(ws.APIUSD, 0) {
+				slog.Info("reconcile: refused a workspace", "target_known", ok)
 				writeError(w, http.StatusUnprocessableEntity, protocol.CodeInvalidRequest)
 				return
 			}
 		}
 		out := protocol.UsageReconciliationResult{Workspaces: []protocol.ReconcileDrift{}}
 		for _, ws := range req.Workspaces {
-			ledger, err := st.LedgerUSDForDay(r.Context(), day, APIWorkspaces[ws.Name])
+			ledger, err := st.LedgerUSDForDay(r.Context(), day, Targets[ws.Name])
 			if err == nil {
 				err = st.UpsertReconciliation(r.Context(), store.Reconciliation{Day: day, Workspace: ws.Name, APIUSD: ws.APIUSD, LedgerUSD: ledger})
 			}
@@ -140,7 +142,7 @@ func setGauges(ctx context.Context, st *store.Store, m *metrics.Core) error {
 		return err
 	}
 	for _, r := range rows {
-		if _, ok := APIWorkspaces[r.Workspace]; !ok {
+		if _, ok := Targets[r.Workspace]; !ok {
 			continue
 		}
 		m.UsageReconcileDriftUSD.WithLabelValues(r.Workspace).Set(r.LedgerUSD - r.APIUSD)

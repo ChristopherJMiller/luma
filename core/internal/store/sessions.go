@@ -28,7 +28,7 @@ type Session struct {
 	Effort       string
 	CacheTTL     string
 	Workspace    string // the sandbox: "none" in phase 1 (S5)
-	APIWorkspace string // "interactive" | "ci": gateway route and Anthropic workspace (S5)
+	APIWorkspace string // "interactive" | "ci": the gateway route, and so its API key (S5)| "ci": gateway route and Anthropic workspace (S5)
 	Source       string
 	Incognito    bool
 	BoundModels  []string

@@ -31,7 +31,7 @@ export interface EvalRun {
 }
 
 export interface ReconcileWorkspace {
-  /** The Anthropic workspace name: luma-interactive or luma-ci. */
+  /** The reconcile target (C10): luma-interactive, luma-ci, or luma-all when one gateway key serves both classes. */
   name: string
   api_usd: number
 }

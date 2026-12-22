@@ -165,7 +165,18 @@ func TestWorkspaceNameMapping(t *testing.T) {
 	}
 	rows, _ := e.st.Reconciliations(bg, at)
 	if len(rows) != 2 || rows[0].Workspace != "luma-ci" || rows[1].Workspace != "luma-interactive" {
-		t.Errorf("rows store the Anthropic names: %+v", rows)
+		t.Errorf("rows store the target names: %+v", rows)
+	}
+	// One key for both classes: luma-all compares with the whole ledger day,
+	// 3 + 5 + 7, and its gauges carry its own label.
+	rec = e.post("tok.reconcile.x", body("2026-10-14", protocol.ReconcileWorkspace{Name: "luma-all", APIUSD: 14}))
+	res = protocol.UsageReconciliationResult{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &res)
+	if rec.Code != 200 || len(res.Workspaces) != 1 || res.Workspaces[0].Name != "luma-all" || !near(res.Workspaces[0].LedgerUSD, 15) {
+		t.Fatalf("luma-all: %d %s", rec.Code, rec.Body)
+	}
+	if v := val(t, e.m.UsageReconcileDriftUSD.WithLabelValues("luma-all")); !near(v, 1) {
+		t.Errorf("luma-all drift_usd = %v, want 1", v)
 	}
 	// An unknown name is 422 and the valid one beside it is not stored either.
 	other := newEnv(t)
