@@ -1901,6 +1901,17 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
     - Tools in `untrusted_inputs` → `markUntrusted()`.
   - **SessionStart**, matcher `startup|compact` only: `additionalContext: profileContext`, when `CONTEXT_DELIVERY === 'session-start'` and the context is non-empty.
   - **PostModelSwitch** (when `MODEL_SWITCH_SIGNAL === 'postModelSwitchHook'`) → emit `model_switched`.
+- **Decided while building (the plan was silent):**
+  - **Hooks:**
+    - Every PreToolUse counts toward `max_tool_calls`, denied calls included, so a model that keeps retrying a denied call still runs out.
+    - Past the cap, a call is denied with "Tool call limit reached for this turn (<max_tool_calls>). Answer with what you have."
+    - `makeHooks` takes an optional fourth argument, the Spike S branches. It defaults to the taken ones, under which no SessionStart and no PostModelSwitch hook is registered. Tests pass the untaken branches to cover them.
+  - **MCP:**
+    - A tool call outside its schema is answered as a tool error and never reaches Core:
+      - remember: "Save one short fact, 300 characters at most." Lengths count code points, as JSON Schema does.
+      - forget: "Say what to forget, as text.", or C3 `forget_too_short` when the text is under 3.
+    - `disabled`, `full` and `rejected` are tool errors (`isError`). So are a `rejected` with no code and an rpc that throws, both answered with C3 `upstream_error`.
+    - The server is the SDK's low-level `Server`, which the SDK marks deprecated for ordinary use, because it gives the exact flat schemas (`McpServer` derives them from zod). The SDK's transport types do not satisfy `exactOptionalPropertyTypes`, so they are cast to its `Transport`.
 
 - [ ] **Step 1: Write failing tests:**
   - **Guard** (`guard.test.ts`): each of these is rejected with the stated reason:
