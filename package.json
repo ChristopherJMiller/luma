@@ -3,7 +3,7 @@
   "private": true,
   "description": "Luma workspace root. Packages (packages/*, conductor, web) arrive with later tasks.",
   "license": "Apache-2.0",
-  "packageManager": "pnpm@10.34.5",
+  "packageManager": "pnpm@10.34.7",
   "engines": {
     "node": ">=24 <25"
   }

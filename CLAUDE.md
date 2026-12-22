@@ -119,8 +119,9 @@ Decided in the phase-1 plan; the design doc does not describe them.
 
 ## Hard rules
 
-1. **Toolchain from the flake only.** Bump nixpkgs with `nix flake update
-   nixpkgs`, then run `make tools-versions` and `make test` before committing
+1. **Toolchain from the flake only.** nixpkgs follows the latest NixOS stable
+   release (`nixos-26.11`; move to the next one by editing the URL). Bump the
+   lock with `nix flake update nixpkgs`, then run `make tools-versions` and `make test` before committing
    the lock. Keep the Go and Node minors in step across `flake.nix`, `go.mod`
    and the Dockerfile (`make check-versions` fails otherwise).
 2. **Kubeconfig isolation.** Never read or write `~/.kube/config`, and never
