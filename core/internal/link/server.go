@@ -496,16 +496,20 @@ func (s *Server) end(c *conn, code websocket.StatusCode, reason string) {
 }
 
 // keepAlive pings every pingEvery; a link with no pong for pongWait is lost.
+// Each tick is judged by its own time, not by reading the clock again: a
+// test clock may already have moved on to the next tick (a CI flake, where
+// the 20 s check read 30 s and dropped the link a tick early).
 func (s *Server) keepAlive(c *conn) {
 	tick, stop := s.newTicker(s.pingEvery)
 	defer stop()
 	for {
+		var at time.Time
 		select {
 		case <-c.done:
 			return
-		case <-tick:
+		case at = <-tick:
 		}
-		if since := s.now().Sub(time.Unix(0, c.lastPong.Load())); since >= s.pongWait {
+		if since := at.Sub(time.Unix(0, c.lastPong.Load())); since >= s.pongWait {
 			slog.Warn("link: no pong from the conductor; the link is lost", "since_pong", since.String())
 			s.end(c, websocket.StatusGoingAway, "no pong")
 			return
