@@ -40,10 +40,15 @@ devDependencies (only its CSS is used, at build).
   0.15.29, and Luma has no resume: Core replays a turn's events, and a
   conductor restart asks the person to send again (C3
   `conductor_restarted`).
+- `elements/thread.aui.tsx` (Task 23): the generic add-attachment button
+  is gone from the `ComposerExtra` row, where Photo, Camera and File
+  (`src/components/AttachButtons.tsx`) replace it. A `ComposerNotice`
+  slot renders under the composer's attachments; Luma lists refused
+  files there, because assistant-ui shows why only in a hover tooltip.
 - `elements/follow-up-suggestions.aui.tsx`: `custom` is passed only when
   set (`exactOptionalPropertyTypes`).
 
-Re-running the generator overwrites both: redo them, restore the pins,
+Re-running the generator overwrites these: redo them, restore the pins,
 then `pnpm install` and `make check-versions`.
 
 ## Rules the tests hold
@@ -71,6 +76,11 @@ then `pnpm install` and `make check-versions`.
   after each new chat (`test/newChatParams.test.ts`). Edit and regenerate
   fork at the user message (P4); a branch switch moves the active session
   (`test/branches.test.ts`).
+- Attachments (Task 23) upload to Core as they are added:
+  - a file over 20 MB is refused before any request;
+  - two upload at a time;
+  - a removed file is deleted, or never sent;
+  - a message sends its files' server ids in order (`test/attachments.test.ts`, `test/onnew.test.ts`).
 - Only `luma.ui` (UI preferences, `src/app/prefs.ts`) goes into
   localStorage. A source scan fails on any other browser storage
   (`test/storage.test.ts`).

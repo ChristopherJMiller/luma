@@ -1,11 +1,16 @@
-import type { ClientEvent, Message, SendResult, UserMessage } from '@luma/protocol'
+import type { AppendMessage } from '@assistant-ui/react'
+import { type ClientEvent, decodeSendResult, type Message, type UserMessage } from '@luma/protocol'
 import { api, ApiError } from '@/app/api'
+import { attachmentIdsOf } from './attachments'
 
 /** The waits before each retry of a send that may not have reached Core. */
 export const RETRY_DELAYS_MS = [1000, 2000, 4000] as const
 
 const eventsPath = (sessionId: string) => `/v1/sessions/${encodeURIComponent(sessionId)}/events`
-const post = (sessionId: string, e: ClientEvent) => api<SendResult | undefined>(eventsPath(sessionId), { method: 'POST', body: JSON.stringify(e) })
+const post = async (sessionId: string, e: ClientEvent) => {
+  const raw = await api<unknown>(eventsPath(sessionId), { method: 'POST', body: JSON.stringify(e) })
+  return raw === undefined ? undefined : decodeSendResult(raw)
+}
 
 /**
  * Whether the request may not have reached Core, or Core may not have
@@ -42,6 +47,12 @@ export async function sendUserMessage(sessionId: string, text: string, attachmen
       await sleep(wait)
     }
   }
+}
+
+/** A composer's message: its text, and its attachments' server ids in order (S15). */
+export function sendAppended(sessionId: string, m: AppendMessage, deps: SendDeps = {}): Promise<Message | undefined> {
+  const text = m.content.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n\n')
+  return sendUserMessage(sessionId, text, attachmentIdsOf(m.attachments ?? []), deps)
 }
 
 /** Asks Core to stop the running turn (C1 `user.interrupt`). */

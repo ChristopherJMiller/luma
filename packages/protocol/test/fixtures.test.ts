@@ -31,6 +31,7 @@ import {
   CLIENT_EVENT_FIELD,
   EVENT_FIELD,
   LINK_FRAME_FIELD,
+  decodeAttachment,
   decodeClientEvent,
   decodeErrorInfo,
   decodeEvalSpec,
@@ -468,6 +469,18 @@ describe('decodeTree and decodeSendResult', () => {
     const r = load('client', 'send-result.json') as { message: Record<string, unknown> }
     const { content: _c, ...noContent } = r.message
     expect(() => decodeSendResult({ message: noContent })).toThrow(/content/)
+  })
+})
+
+// The PWA's uploads read Core's answer through this (Task 23).
+describe('decodeAttachment', () => {
+  it('attachment.json and attachment-pdf.json decode unchanged; a missing id is rejected', () => {
+    for (const f of ['attachment.json', 'attachment-pdf.json']) {
+      const a = load('client', f)
+      expect(decodeAttachment(a)).toEqual(a)
+    }
+    const { id: _i, ...noId } = load('client', 'attachment.json') as Record<string, unknown>
+    expect(() => decodeAttachment(noId)).toThrow(/id/)
   })
 })
 

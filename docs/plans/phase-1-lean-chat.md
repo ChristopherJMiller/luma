@@ -2623,6 +2623,40 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** the tests again. Expected: PASS.
 - [ ] **Step 5: Commit.** `git add web pnpm-lock.yaml && git commit -m "web: photo, camera and PDF attachments through Core uploads"`
+- **Decided while building (the plan was silent):**
+  - **The server's id travels in the part's URL.** assistant-ui needs one id for every state `add` yields, so the attachment's id is the client's. `attachmentIdOf` reads Core's id from the part (`/v1/attachments/<id>`). That also covers a stored message's attachments, which an edit draft keeps part and all, so an edit resends them.
+  - **`sendAppended`** (`send.ts`) turns a composer message into its text and its attachments' server ids in order. Both `onNew` and `editAsFork` send through it. `web/test/onnew.test.ts` drives it with the adapter's own attachments.
+  - **Uploads:**
+    - they go over XHR, because fetch reports no upload progress: multipart `file`, same origin, progress as a 0–1 fraction;
+    - two run at a time, matching S57's per-person cap;
+    - a 503 `rate_limited` is retried after 5 s (C1's `Retry-After`), up to 3 times.
+  - **Removing a file:**
+    - **While its body is still being sent:** the upload is aborted, and Core stores nothing from a truncated body.
+    - **Once the body has gone:** Core may have stored the file, and nothing else would delete it, so the upload is left to land and is then deleted.
+    - **While it waits for a slot:** it is never sent.
+    - assistant-ui stops reading the generator (`return()`) on removal, so this cleanup hangs off the upload's promise.
+    - An attachment of a stored message is only dropped from the edit, never deleted.
+  - **Refusals:**
+    - A refused file is an `incomplete` attachment with C3 copy. `attachment_too_large` is refused before any upload. `pdf_too_long` shows Core's rendered message, as `api.ts` does for copy with placeholders.
+    - assistant-ui shows that copy only in a hover tooltip, which a phone never opens. So `AttachmentRefusals` lists each refusal (`name: copy`) under the attachments, in a new `ComposerNotice` slot.
+    - A send with a refused file stays a draft: `send` rejects with the file's own copy, which assistant-ui writes back onto the file.
+  - **Hand edits to `thread.aui.tsx`** (recorded in `web/README.md`): the generic add-attachment button is gone from the `ComposerExtra` row, where Photo, Camera and File replace it; and the `ComposerNotice` slot is new.
+  - **The composer's row:** Photo, Camera and File, then the new-chat menu, then Send.
+    - It fits one row on a 360 px phone: the menu's buttons are narrower below `sm`.
+    - Narrower than that, the menu wraps below.
+    - Measured at 320, 360, 375 and 414 px: no overflow.
+  - **`@luma/protocol`** gains `decodeAttachment`.
+  - **Checked in a browser.** The built PWA ran in headless Chromium, under Core's CSP, against the multi-session scratch mock extended with C1's attachment routes (not committed). It showed:
+    - Photo (`image/*`, multiple), Camera (`capture="environment"`) and File (`application/pdf,text/plain,.md`);
+    - each upload was one same-origin multipart `file` part;
+    - a photo removed after upload was deleted;
+    - a file 1 byte over 20 MB was refused with no request;
+    - a 413 `pdf_too_long` showed Core's copy under the files;
+    - a send with refused files stayed a draft with its text and copy;
+    - a slow photo removed while Core answered was deleted when it landed;
+    - the first message created the chat and sent `attachment_ids` in the order the files were added;
+    - the sent message showed the photo from `/v1/attachments/<id>` and two file tiles;
+    - an edit forked and resent the same three ids.
 
 ### Task 24: Tool cards, inline memory confirmation, markdown, the profile editor, disclosures
 

@@ -2,7 +2,7 @@ import type { AppendMessage } from '@assistant-ui/react'
 import { decodeSession, type ForkRequest, type Message } from '@luma/protocol'
 import { api } from '@/app/api'
 import type { TreeState, UiMessage } from './reducer'
-import { type SendDeps, sendUserMessage } from './send'
+import { type SendDeps, sendAppended, sendUserMessage } from './send'
 
 /** POST /v1/sessions/{id}/fork: a new session of the tree whose history is everything before `at` (P4). */
 async function fork(sessionId: string, at: string): Promise<string> {
@@ -29,9 +29,7 @@ const attachmentsOf = (m: UiMessage) => m.content.flatMap((p) => (p.type === 'at
  */
 export async function editAsFork(s: TreeState, m: AppendMessage, deps: SendDeps = {}): Promise<Message | undefined> {
   const at = forkPoint(s, m.sourceId)
-  const session = await fork(at.session_id, at.id)
-  const text = m.content.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n\n')
-  return sendUserMessage(session, text, (m.attachments ?? []).map((a) => a.id), deps)
+  return sendAppended(await fork(at.session_id, at.id), m, deps)
 }
 
 /**

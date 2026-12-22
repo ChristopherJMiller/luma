@@ -6,7 +6,8 @@ import { loginHref } from '@/app/auth'
 import { editAsFork, regenerateAsFork, switchBranch } from './branches'
 import { toRepository } from './convert'
 import { activeSession, fromTree, reduce, type TreeState, withBudget, withMessage } from './reducer'
-import { interrupt, sendUserMessage } from './send'
+import { lumaAttachments } from './attachments'
+import { interrupt, sendAppended } from './send'
 import { SessionSocket, type SocketEnd, type SocketState } from './socket'
 
 /** What the thread's own components read beside the messages (`useAuiState((s) => s.thread.extras)`). */
@@ -63,6 +64,7 @@ function step(s: HookState, a: Action): HookState {
 const asApiError = (e: unknown) => (e instanceof ApiError ? e : new ApiError(0, 'unknown', CLIENT_COPY.unknown))
 const EMPTY = ExportedMessageRepository.fromArray([])
 const textOf = (m: AppendMessage) => m.content.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n\n')
+const ADAPTERS = { attachments: lumaAttachments }
 /** The state of a session just created: nothing in it yet, its stream from the start. */
 const created = (id: string) => fromTree({ messages: [], head_id: null, last_event_ids: { [id]: 0 }, pending_writes: [] }, id)
 
@@ -170,6 +172,7 @@ export function useLumaThread(rootId: string | undefined, o: LumaThreadOptions =
     isDisabled: ended !== null,
     extras,
     unstable_capabilities: { copy: true },
+    adapters: ADAPTERS,
     onNew: async (m) => {
       const text = textOf(m)
       await act(
@@ -183,7 +186,7 @@ export function useLumaThread(rootId: string | undefined, o: LumaThreadOptions =
             dispatch({ t: 'tree', s })
             setCreatedRoot(remoteId)
           }
-          return sendUserMessage(activeSession(s), text, [])
+          return sendAppended(activeSession(s), m)
         },
         () => runtimeRef.current?.thread.composer.setText(text),
       )

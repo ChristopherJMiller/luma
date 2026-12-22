@@ -4,6 +4,8 @@ import { Button } from '@/components/ui/button'
 import { type NewChatTier, newChatParams, OFFERED_TIERS } from '@/runtime/newChatParams'
 
 const LABEL: Record<NewChatTier, string> = { fast: 'Fast', smart: 'Smart' }
+/** Narrower below `sm`, so a 360 px phone fits the attach buttons, this menu and Send on one row. */
+const TIGHT = 'px-2 sm:px-3'
 
 /** The new chat's tier (Fast or Smart; never deep) and Incognito. Shown until the chat has a session. */
 export function NewChatMenu() {
@@ -18,6 +20,7 @@ export function NewChatMenu() {
             key={t}
             type="button"
             size="sm"
+            className={TIGHT}
             role="radio"
             aria-checked={p.tier === t}
             variant={p.tier === t ? 'secondary' : 'ghost'}
@@ -27,7 +30,7 @@ export function NewChatMenu() {
           </Button>
         ))}
       </div>
-      <Button type="button" size="sm" aria-pressed={p.incognito} variant={p.incognito ? 'secondary' : 'ghost'} onClick={() => newChatParams.set({ incognito: !p.incognito })}>
+      <Button type="button" size="sm" className={TIGHT} aria-pressed={p.incognito} variant={p.incognito ? 'secondary' : 'ghost'} onClick={() => newChatParams.set({ incognito: !p.incognito })}>
         Incognito
       </Button>
     </div>

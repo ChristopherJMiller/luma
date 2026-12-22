@@ -682,6 +682,12 @@ export function decodeSessionList(raw: unknown): SessionList {
   return raw as SessionList
 }
 
+/** Decodes POST /v1/attachments: the stored upload. */
+export function decodeAttachment(raw: unknown): Attachment {
+  check(raw, obj(ATTACHMENT_SHAPE), 'attachment')
+  return raw as Attachment
+}
+
 /** Decodes the answer to POST /v1/sessions/{id}/events: `{message?}`. */
 export function decodeSendResult(raw: unknown): SendResult {
   check(raw, obj(SEND_RESULT_SHAPE), 'send result')
