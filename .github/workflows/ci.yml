@@ -180,8 +180,82 @@ jobs:
       - name: Images (amd64) and the image tests
         run: nix develop -c make images image-check
 
-  # Added by Task 28a, and then listed in ci-ok's needs:
-  #   e2e            Task 28a
+  # Task 28a: the kind suite (`make e2e`, test/e2e, docs/e2e.md): the chart
+  # with the images built here, TLS Postgres, Dex's mock connector and
+  # fakeanthropic. Contract with the harness:
+  #   - one kind cluster named luma-e2e;
+  #   - its kubeconfig at .e2e/kubeconfig (never uploaded);
+  #   - every diagnostic it writes on failure goes under .e2e/.
+  # On failure the steps below add `kind export logs` and a cluster
+  # snapshot, then upload .e2e/ as an artifact.
+  e2e:
+    name: e2e (kind)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      E2E_DIR: ${{ github.workspace }}/.e2e
+      KUBECACHEDIR: ${{ github.workspace }}/.e2e/kube-cache
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31.11.2
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+
+      # Restore only: the check job saves these caches.
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.nix', 'flake.lock') }}
+          save: false
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'flake.lock') }}
+          restore-keys: go-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: e2e
+        # A step timeout counts as a failure, so the diagnostics steps still
+        # run; a job timeout would cancel them.
+        timeout-minutes: 45
+        # Keep the cluster, pass or fail, so the failure steps can export
+        # node logs from it. The runner is thrown away afterwards.
+        env:
+          LUMA_E2E_KEEP: "1"
+        run: nix develop -c make e2e
+
+      - name: Collect cluster diagnostics
+        if: failure()
+        continue-on-error: true
+        run: |
+          mkdir -p "$E2E_DIR/ci"
+          if ! nix develop -c kind get clusters | grep -qx luma-e2e; then
+            echo "no luma-e2e cluster to collect from"
+            exit 0
+          fi
+          nix develop -c kind export logs "$E2E_DIR/ci/kind-logs" --name luma-e2e || true
+          kc=(nix develop -c kubectl --kubeconfig "$E2E_DIR/kubeconfig")
+          "${kc[@]}" get all,events -A -o wide > "$E2E_DIR/ci/cluster.txt" 2>&1 || true
+
+      - name: Upload e2e diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ github.workspace }}/.e2e/
+            !${{ github.workspace }}/.e2e/kubeconfig
+            !${{ github.workspace }}/.e2e/kube-cache/
+            !${{ github.workspace }}/.e2e/helm-cache/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
 
   # The single required check (main ruleset). `needs` skips a job whose
   # dependency failed, so this runs always() and passes only if every
@@ -189,10 +263,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    # Final: [check, gateway-spike, sdk-spike, image, e2e]. A needs on a job
-    # that does not exist is an actionlint error, so each is added by the task
-    # that adds the job (see the list above).
-    needs: [check, gateway-spike, sdk-spike, image]
+    needs: [check, gateway-spike, sdk-spike, image, e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

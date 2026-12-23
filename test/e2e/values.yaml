@@ -1,0 +1,65 @@
+# The e2e values (Task 28a): the only e2e values file (S12); the chart has no
+# ci/e2e-values.yaml. The harness adds what only run time knows (Core's
+# hostAliases, with the node's IP) in .e2e/values-runtime.yaml. Every value
+# here is synthetic.
+#
+# Images are the local `make e2e-images` builds, loaded into kind by the
+# harness (tag e2e, no registry digest); the gateway keeps the chart's pinned
+# image, which the node pulls.
+core:
+  image:
+    repository: luma-core
+    tag: e2e
+    digest: ""
+  # Plain http: the dev cookie names (luma_login_dev, luma_dev; S17).
+  publicUrl: http://luma.e2e.test:30080
+  oidc:
+    issuer: http://dex.e2e.test:30556
+    clientId: luma-core
+  database:
+    host: postgres
+    credentialsSecret: luma-core-db
+  resources:
+    requests:
+      cpu: 20m
+      memory: 128Mi
+    limits:
+      memory: 768Mi
+conductor:
+  image:
+    repository: luma-conductor
+    tag: e2e
+    digest: ""
+  database:
+    credentialsSecret: luma-conductor-db
+  # A CI runner has 16 GiB: request less than a site's 2 GiB, keep the limit.
+  resources:
+    requests:
+      cpu: 100m
+      memory: 768Mi
+    limits:
+      memory: 3Gi
+gateway:
+  replicas: 1
+  # fakeanthropic (test/e2e/manifests/fakeanthropic.yaml), plain http.
+  upstream:
+    host: fakeanthropic
+    port: 8443
+    tls: false
+egress:
+  web:
+    image:
+      repository: luma-smokescreen
+      tag: e2e
+      digest: ""
+# e2e runs the evals entrypoint as a one-off Job when it needs one (Task
+# 28b); no CronJobs.
+evals:
+  enabled: false
+usageReconcile:
+  enabled: false
+# Defence in depth, never relied on (S44): e2e proves TokenReview and the
+# Origin guard alone, and its 401/403 probes come from test pods and
+# NodePort traffic that an enforcing CNI would drop before Core answers.
+networkPolicy:
+  enabled: false

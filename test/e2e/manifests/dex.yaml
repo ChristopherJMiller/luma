@@ -1,0 +1,104 @@
+# Dex for e2e (Task 28a): the mockCallback connector (id mock), which signs in
+# Dex's fixed test identity (user id 0-385-28089-0, kilgore@kilgore.trout) with
+# no form, and one static client, luma-core. The issuer is the NodePort URL
+# both sides use: the test client resolves dex.e2e.test to 127.0.0.1 (kind's
+# extraPortMappings), and Core's hostAliases send it to the node.
+# Synthetic: the client secret is not a secret.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dex
+  labels:
+    app.kubernetes.io/name: dex
+data:
+  config.yaml: |
+    issuer: http://dex.e2e.test:30556
+    storage:
+      type: memory
+    web:
+      http: 0.0.0.0:5556
+    oauth2:
+      skipApprovalScreen: true
+    enablePasswordDB: false
+    connectors:
+      - type: mockCallback
+        id: mock
+        name: Mock
+    staticClients:
+      - id: luma-core
+        name: Luma (e2e)
+        secret: e2e-not-a-secret-dex-client
+        redirectURIs:
+          - http://luma.e2e.test:30080/auth/callback
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dex
+  labels:
+    app.kubernetes.io/name: dex
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: dex
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: dex
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: dex
+          image: ghcr.io/dexidp/dex:v2.46.0@sha256:933fcd3f523338c847b88ef84a7145fb2fcb7b9917f08418612afeaaa2001777
+          args: ["dex", "serve", "/etc/dex/config.yaml"]
+          ports:
+            - name: http
+              containerPort: 5556
+          volumeMounts:
+            - name: config
+              mountPath: /etc/dex
+              readOnly: true
+            # The entrypoint renders the config into /tmp first.
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /.well-known/openid-configuration
+              port: http
+            periodSeconds: 2
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: config
+          configMap:
+            name: dex
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dex
+  labels:
+    app.kubernetes.io/name: dex
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: dex
+  ports:
+    - name: http
+      port: 5556
+      targetPort: http
+      nodePort: 30556

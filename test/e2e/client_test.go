@@ -1,0 +1,566 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+// The client's view of Core's API (C1). test/e2e cannot import Core's
+// internal packages, so these are its own, with only the fields the tests
+// read.
+
+type session struct {
+	ID        string  `json:"id"`
+	RootID    string  `json:"root_id"`
+	ParentID  *string `json:"parent_id"`
+	ForkAt    *string `json:"fork_at_message_id"`
+	Status    string  `json:"status"`
+	Tainted   bool    `json:"tainted"`
+	Incognito bool    `json:"incognito"`
+}
+
+type part struct {
+	Type      string `json:"type"`
+	Text      string `json:"text,omitempty"`
+	ToolUseID string `json:"tool_use_id,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Summary   string `json:"summary,omitempty"`
+	Result    string `json:"result,omitempty"` // memory tools only: what the tool told the model
+	IsError   bool   `json:"is_error,omitempty"`
+	ID        string `json:"id,omitempty"`
+	MediaType string `json:"media_type,omitempty"`
+}
+
+type message struct {
+	ID        string  `json:"id"`
+	SessionID string  `json:"session_id"`
+	ParentID  *string `json:"parent_message_id"`
+	Role      string  `json:"role"`
+	Status    string  `json:"status"`
+	ErrorCode *string `json:"error_code"`
+	Content   []part  `json:"content"`
+	Model     *string `json:"model"`
+}
+
+// text is the message's text parts, joined.
+func (m message) text() string {
+	var s []string
+	for _, p := range m.Content {
+		if p.Type == "text" {
+			s = append(s, p.Text)
+		}
+	}
+	return strings.Join(s, "")
+}
+
+func (m message) tools() []part {
+	var ps []part
+	for _, p := range m.Content {
+		if p.Type == "tool" {
+			ps = append(ps, p)
+		}
+	}
+	return ps
+}
+
+type memoryWrite struct {
+	ID        string `json:"id"`
+	SessionID string `json:"session_id"`
+	Op        string `json:"op"`
+	Text      string `json:"text"`
+	Untrusted bool   `json:"untrusted"`
+	Status    string `json:"status"`
+}
+
+type profile struct {
+	Content string        `json:"content"`
+	Version int           `json:"version"`
+	Pending []memoryWrite `json:"pending"`
+}
+
+type tree struct {
+	Messages []struct {
+		Message   message `json:"message"`
+		SessionID string  `json:"session_id"`
+	} `json:"messages"`
+	HeadID        *string       `json:"head_id"`
+	PendingWrites []memoryWrite `json:"pending_writes"`
+}
+
+// ofSession is the tree's messages of one session, in tree order.
+func (tr tree) ofSession(id string) []message {
+	var ms []message
+	for _, m := range tr.Messages {
+		if m.SessionID == id {
+			ms = append(ms, m.Message)
+		}
+	}
+	return ms
+}
+
+// frame is one WebSocket event (C1): the envelope, and the fields of every
+// type the tests read.
+type frame struct {
+	ID        int64    `json:"id"`
+	SessionID string   `json:"session_id"`
+	Type      string   `json:"type"`
+	Status    string   `json:"status,omitempty"`
+	MessageID string   `json:"message_id,omitempty"`
+	Text      string   `json:"text,omitempty"`
+	Name      string   `json:"name,omitempty"`
+	Summary   string   `json:"summary,omitempty"`
+	Code      string   `json:"code,omitempty"`
+	Message   *message `json:"message,omitempty"`
+}
+
+func (f frame) idle() bool { return f.Type == "session.status" && f.Status == "idle" }
+
+func (f frame) String() string {
+	s := fmt.Sprintf("%d:%s", f.ID, f.Type)
+	if f.Status != "" {
+		s += "(" + f.Status + ")"
+	}
+	return s
+}
+
+// client is a signed-in browser, minus the browser: a cookie jar, and the
+// Origin Core requires on unsafe methods and the WebSocket.
+type client struct {
+	http *http.Client
+	// setCookies records, per request path, the names of the cookies each
+	// response set: the login walk's evidence.
+	mu         sync.Mutex
+	setCookies map[string][]string
+}
+
+type recordingTransport struct {
+	base http.RoundTripper
+	c    *client
+}
+
+func (r recordingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := r.base.RoundTrip(req)
+	if err == nil && req.URL.Host == mustHost(publicURL) {
+		names := make([]string, 0, len(resp.Cookies()))
+		for _, ck := range resp.Cookies() {
+			names = append(names, ck.Name)
+		}
+		r.c.mu.Lock()
+		r.c.setCookies[req.URL.Path] = append(r.c.setCookies[req.URL.Path], names...)
+		r.c.mu.Unlock()
+	}
+	return resp, err
+}
+
+func mustHost(u string) string {
+	p, err := url.Parse(u)
+	if err != nil {
+		panic(err)
+	}
+	return p.Host
+}
+
+// login signs the mock person in through Dex's mockCallback connector,
+// which answers /auth with a redirect and no form, and returns the client.
+func login(t *testing.T) *client {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &client{setCookies: map[string][]string{}}
+	c.http = &http.Client{Jar: jar, Transport: recordingTransport{base: transport(), c: c}}
+	ctx, cancel := context.WithTimeout(h.ctx, time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, publicURL+"/auth/login", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		t.Fatalf("login walk: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Request.URL.String() != publicURL+"/" {
+		t.Fatalf("login walk ended at %s with %d, want %s/ with 200", resp.Request.URL, resp.StatusCode, publicURL)
+	}
+	return c
+}
+
+func (c *client) cookiesSetBy(path string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.setCookies[path])
+}
+
+// do sends a request to Core with the Origin header and a JSON body (if
+// in is non-nil), decodes a JSON answer into out (if non-nil), and returns
+// the status and raw body.
+func (c *client) do(t *testing.T, method, path string, in, out any) (int, []byte) {
+	t.Helper()
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body = bytes.NewReader(b)
+	}
+	ctx, cancel := context.WithTimeout(h.ctx, time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, publicURL+path, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", publicURL)
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return c.send(t, req, out)
+}
+
+func (c *client) send(t *testing.T, req *http.Request, out any) (int, []byte) {
+	t.Helper()
+	resp, err := c.http.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", req.Method, req.URL.Path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != nil && resp.StatusCode/100 == 2 {
+		if err := json.Unmarshal(raw, out); err != nil {
+			t.Fatalf("%s %s: %v: %s", req.Method, req.URL.Path, err, raw)
+		}
+	}
+	return resp.StatusCode, raw
+}
+
+// ok is do, failing the test on any status but 200.
+func (c *client) ok(t *testing.T, method, path string, in, out any) {
+	t.Helper()
+	if st, raw := c.do(t, method, path, in, out); st != http.StatusOK {
+		t.Fatalf("%s %s = %d, want 200: %s", method, path, st, raw)
+	}
+}
+
+func (c *client) newSession(t *testing.T) session {
+	t.Helper()
+	var s session
+	c.ok(t, http.MethodPost, "/v1/sessions", map[string]any{"agent": "luma", "params": map[string]any{}}, &s)
+	if s.ID == "" || s.Status != "idle" {
+		t.Fatalf("new session = %+v", s)
+	}
+	return s
+}
+
+// sendMessage posts a user.message and returns the stored user message.
+func (c *client) sendMessage(t *testing.T, sessionID, text string, attachments ...string) message {
+	t.Helper()
+	ev := map[string]any{"type": "user.message", "content": []map[string]string{{"type": "text", "text": text}}}
+	if len(attachments) > 0 {
+		ev["attachment_ids"] = attachments
+	}
+	var res struct {
+		Message *message `json:"message"`
+	}
+	c.ok(t, http.MethodPost, "/v1/sessions/"+sessionID+"/events", ev, &res)
+	if res.Message == nil || res.Message.Role != "user" {
+		t.Fatalf("send: no user message in the answer: %+v", res)
+	}
+	return *res.Message
+}
+
+func (c *client) session(t *testing.T, id string) session {
+	t.Helper()
+	var s session
+	c.ok(t, http.MethodGet, "/v1/sessions/"+id, nil, &s)
+	return s
+}
+
+func (c *client) tree(t *testing.T, rootID string) tree {
+	t.Helper()
+	var tr tree
+	c.ok(t, http.MethodGet, "/v1/sessions/"+rootID+"/tree", nil, &tr)
+	return tr
+}
+
+func (c *client) profile(t *testing.T) profile {
+	t.Helper()
+	var p profile
+	c.ok(t, http.MethodGet, "/v1/memory/profile", nil, &p)
+	return p
+}
+
+// waitIdle polls the session until it is idle (or error) and returns it.
+func (c *client) waitIdle(t *testing.T, id string) session {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Minute)
+	for {
+		s := c.session(t, id)
+		if s.Status == "idle" || s.Status == "error" {
+			return s
+		}
+		if time.Now().After(deadline) || h.ctx.Err() != nil {
+			t.Fatalf("session %s still %s", id, s.Status)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+// lastAssistant is the session's last assistant message in its tree.
+func (c *client) lastAssistant(t *testing.T, s session) message {
+	t.Helper()
+	ms := c.tree(t, s.RootID).ofSession(s.ID)
+	for i := len(ms) - 1; i >= 0; i-- {
+		if ms[i].Role == "assistant" {
+			return ms[i]
+		}
+	}
+	t.Fatalf("session %s has no assistant message", s.ID)
+	return message{}
+}
+
+// upload posts a file to /v1/attachments, as the PWA does.
+func (c *client) upload(t *testing.T, filename, contentType string, data []byte) (int, []byte) {
+	t.Helper()
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	hdr := make(map[string][]string)
+	hdr["Content-Disposition"] = []string{fmt.Sprintf(`form-data; name="file"; filename=%q`, filename)}
+	hdr["Content-Type"] = []string{contentType}
+	pw, err := w.CreatePart(hdr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pw.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(h.ctx, time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, publicURL+"/v1/attachments", &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", publicURL)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	return c.send(t, req, nil)
+}
+
+// stream is one WebSocket on a session's events.
+type stream struct {
+	t    *testing.T
+	conn *websocket.Conn
+}
+
+// dial opens the session's stream from event id since.
+func (c *client) dial(t *testing.T, sessionID string, since int64) *stream {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(h.ctx, 30*time.Second)
+	defer cancel()
+	u := strings.Replace(publicURL, "http://", "ws://", 1) + fmt.Sprintf("/v1/sessions/%s/stream?since=%d", sessionID, since)
+	// No client timeout: the socket outlives one request.
+	hc := &http.Client{Jar: c.http.Jar, Transport: transport()}
+	conn, resp, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPClient: hc, HTTPHeader: http.Header{"Origin": {publicURL}}})
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	if err != nil {
+		st := 0
+		if resp != nil {
+			st = resp.StatusCode
+		}
+		t.Fatalf("dial %s: %v (status %d)", u, err, st)
+	}
+	conn.SetReadLimit(4 << 20)
+	s := &stream{t: t, conn: conn}
+	t.Cleanup(s.close)
+	return s
+}
+
+func (s *stream) close() { _ = s.conn.Close(websocket.StatusNormalClosure, "") }
+
+// next reads one frame.
+func (s *stream) next(timeout time.Duration) (frame, error) {
+	ctx, cancel := context.WithTimeout(h.ctx, timeout)
+	defer cancel()
+	typ, b, err := s.conn.Read(ctx)
+	if err != nil {
+		return frame{}, err
+	}
+	if typ != websocket.MessageText {
+		return frame{}, fmt.Errorf("binary frame (%d bytes)", len(b))
+	}
+	var f frame
+	if err := json.Unmarshal(b, &f); err != nil {
+		return frame{}, fmt.Errorf("%w: %s", err, b)
+	}
+	return f, nil
+}
+
+// until reads frames up to and including the first for which stop is true.
+func (s *stream) until(stop func(frame) bool) []frame {
+	s.t.Helper()
+	var fs []frame
+	deadline := time.Now().Add(3 * time.Minute)
+	for {
+		f, err := s.next(time.Until(deadline))
+		if err != nil {
+			s.t.Fatalf("stream: %v after %v", err, fs)
+		}
+		fs = append(fs, f)
+		if stop(f) {
+			return fs
+		}
+	}
+}
+
+// ---- the fake's records ----
+
+// record is one request fakeanthropic received.
+type record struct {
+	Seq       int         `json:"seq"`
+	Method    string      `json:"method"`
+	Path      string      `json:"path"`
+	Header    http.Header `json:"header"`
+	BindingOK bool        `json:"binding_ok"`
+	Host      string      `json:"host"`
+	Body      []byte      `json:"-"`
+}
+
+func (r record) main() bool {
+	return strings.HasPrefix(r.Path, "/v1/messages") && !strings.HasPrefix(r.Path, "/v1/messages/count_tokens") &&
+		r.Header.Get("X-Claude-Code-Request-Class") == "main"
+}
+
+// records reads every request the fake recorded, streamed out of its
+// records sidecar (the fake's image has no shell or tar).
+func records(t *testing.T) []record {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(h.ctx, time.Minute)
+	defer cancel()
+	out, err := h.exec(ctx, nil, "kubectl", "--kubeconfig", h.kubeconfig, "--namespace", namespace,
+		"exec", "deployment/fakeanthropic", "-c", "records", "--", "tar", "-C", "/records", "-cf", "-", ".")
+	if err != nil {
+		t.Fatalf("reading the fake's records: %v", err)
+	}
+	bySeq := map[string]*record{}
+	tr := tar.NewReader(bytes.NewReader(out))
+	for {
+		hd, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := strings.TrimPrefix(hd.Name, "./")
+		seq, kind, ok := strings.Cut(name, ".")
+		if !ok || hd.Typeflag != tar.TypeReg {
+			continue
+		}
+		b, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := bySeq[seq]
+		if r == nil {
+			r = &record{}
+			bySeq[seq] = r
+		}
+		switch kind {
+		case "body":
+			r.Body = b
+		case "meta.json":
+			body := r.Body
+			if err := json.Unmarshal(b, r); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			r.Body = body
+		}
+	}
+	rs := make([]record, 0, len(bySeq))
+	for _, r := range bySeq {
+		rs = append(rs, *r)
+	}
+	slices.SortFunc(rs, func(a, b record) int { return a.Seq - b.Seq })
+	return rs
+}
+
+// mainWith is the fake's main-class Messages requests whose body holds the
+// marker.
+func mainWith(rs []record, marker string) []record {
+	var out []record
+	for _, r := range rs {
+		if r.main() && bytes.Contains(r.Body, []byte(marker)) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// apiRequest is the part of a Messages request body the tests read.
+type apiRequest struct {
+	Messages []struct {
+		Role    string          `json:"role"`
+		Content json.RawMessage `json:"content"`
+	} `json:"messages"`
+}
+
+type apiBlock struct {
+	Type      string `json:"type"`
+	Text      string `json:"text"`
+	Signature string `json:"signature"`
+	Source    struct {
+		Type      string `json:"type"`
+		MediaType string `json:"media_type"`
+		Data      string `json:"data"`
+	} `json:"source"`
+	Content json.RawMessage `json:"content"`
+}
+
+// blocks is a message's content as blocks (a string is one text block).
+func blocks(t *testing.T, raw json.RawMessage) []apiBlock {
+	t.Helper()
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return []apiBlock{{Type: "text", Text: s}}
+	}
+	var bs []apiBlock
+	if err := json.Unmarshal(raw, &bs); err != nil {
+		t.Fatalf("content: %v", err)
+	}
+	return bs
+}
+
+func parseRequest(t *testing.T, r record) apiRequest {
+	t.Helper()
+	var req apiRequest
+	if err := json.Unmarshal(r.Body, &req); err != nil {
+		t.Fatalf("request %d: %v", r.Seq, err)
+	}
+	return req
+}

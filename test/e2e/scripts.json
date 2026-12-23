@@ -1,0 +1,40 @@
+{
+  "chat": [{"text": "Hello from the e2e fake. This reply streams as one text delta."}],
+  "unattended": [
+    {"tool_uses": [{"name": "WebSearch", "input": {"query": "tides this week [[fake:unattended-search]]"}}]},
+    {"text": "The turn finished with no client connected."}
+  ],
+  "unattended-search": [{"text": "High tide is at noon."}],
+  "fork-tool": [
+    {"tool_uses": [{"name": "WebSearch", "input": {"query": "kite festivals [[fake:fork-tool-search]]"}}]},
+    {"text": "There is a kite festival on Saturday."}
+  ],
+  "fork-tool-search": [{"text": "Kite festival, Saturday, on the beach."}],
+  "fork-next": [{"text": "The first answer to the second question."}],
+  "fork-edited": [{"text": "The answer to the edited question."}],
+  "image": [{"text": "A gradient, from dark to light."}],
+  "remember": [
+    {"tool_uses": [{"name": "mcp__luma__remember", "input": {"fact": "Likes kites."}}]},
+    {"text": "Noted: you like kites."}
+  ],
+  "snapshot": [{"text": "Hello again."}],
+  "held-search": [
+    {"tool_uses": [{"name": "WebSearch", "input": {"query": "weather by the sea [[fake:held-search-results]]"}}]},
+    {"text": "Sunny by the sea."}
+  ],
+  "held-search-results": [{"text": "Sunny, light wind."}],
+  "held-remember": [
+    {"tool_uses": [{"name": "mcp__luma__remember", "input": {"fact": "Lives near the sea."}}]},
+    {"text": "I will remember that once you confirm it."}
+  ],
+  "after-restart": [
+    {"text": "Back after the restart."},
+    {"text": "Back after the restart."},
+    {"text": "Back after the restart."}
+  ],
+  "browser": [
+    {"tool_uses": [{"name": "WebSearch", "input": {"query": "kites in the park [[fake:browser-search]]"}}]},
+    {"text": "Here is what I found about **kites in the park**: the wind is good on Saturday."}
+  ],
+  "browser-search": [{"text": "Kites in the park, Saturday."}]
+}

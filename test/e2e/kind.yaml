@@ -1,0 +1,29 @@
+# The e2e cluster (Task 28a): one node, control plane and workloads. The node
+# image is Kubernetes 1.33, the minor of the cluster Luma ships to (galaxy,
+# v1.33.13) and the chart's kubeVersion floor, so e2e tests what ships. It is
+# kind v0.32.0's published v1.33.12 build (kind v0.33.0 publishes 1.34 and
+# up), pinned by digest. Move it, and Chart.yaml's floor, as that cluster
+# moves.
+#
+# Two NodePorts reach the host, so the test client and a browser use the same
+# URLs Core and Dex know themselves by (the client resolves *.e2e.test to
+# 127.0.0.1):
+#   30080  Core's public port   http://luma.e2e.test:30080
+#   30556  Dex                  http://dex.e2e.test:30556
+#
+# Create the cluster only through the harness or `make e2e-up`, which pass
+# --name luma-e2e and --kubeconfig .e2e/kubeconfig (never ~/.kube/config).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.33.12@sha256:3f5c8443c620245e4d355cfe09e96a91ead32ceaa569d3f1ca9edf0cb2fe2ff4
+    extraPortMappings:
+      - containerPort: 30080
+        hostPort: 30080
+        listenAddress: 127.0.0.1
+        protocol: TCP
+      - containerPort: 30556
+        hostPort: 30556
+        listenAddress: 127.0.0.1
+        protocol: TCP

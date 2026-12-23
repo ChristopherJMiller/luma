@@ -155,19 +155,32 @@ image-check: ## The image tests, against the images `make images` built.
 chart-test: ## Render and assert on the Helm chart (`make test` runs these too).
 	go test -count=1 ./test/chart/
 
-##@ End to end
+##@ End to end (kind + the chart + TLS Postgres + Dex + fakeanthropic; docs/e2e.md)
+
+E2E_CLUSTER    := luma-e2e
+# The ONLY kubeconfig e2e uses (CLAUDE.md rule 2). Never ~/.kube/config.
+E2E_KUBECONFIG := $(CURDIR)/.e2e/kubeconfig
+# kubectl and helm cache discovery here, not in the shared ~/.kube/cache.
+E2E_KUBECACHE  := $(CURDIR)/.e2e/kube-cache
+E2E_TIMEOUT    ?= 30m
+E2E_GO_TEST     = KUBECONFIG=$(E2E_KUBECONFIG) KUBECACHEDIR=$(E2E_KUBECACHE) \
+	go test -tags e2e -count=1 -timeout $(E2E_TIMEOUT) -v ./test/e2e/
 
 .PHONY: e2e
-e2e: ## The kind suite.
-	@echo "e2e: not yet implemented (Task 28a)"
+e2e: e2e-images ## The kind suite. LUMA_E2E_REUSE=1 reuses the cluster; LUMA_E2E_KEEP=1 keeps it.
+	$(E2E_GO_TEST)
 
 .PHONY: e2e-up
-e2e-up: ## Create the luma-e2e kind cluster (kubeconfig at .e2e/kubeconfig).
-	@echo "e2e-up: not yet implemented (Task 28a)"
+e2e-up: e2e-images ## Create (or reuse) the e2e cluster and install the chart, run no tests, keep it.
+	LUMA_E2E_REUSE=1 LUMA_E2E_KEEP=1 $(E2E_GO_TEST) -run '^$$'
 
 .PHONY: e2e-down
 e2e-down: ## Delete the luma-e2e kind cluster.
-	@echo "e2e-down: not yet implemented (Task 28a)"
+	kind delete cluster --name $(E2E_CLUSTER) --kubeconfig $(E2E_KUBECONFIG)
+
+.PHONY: e2e-images
+e2e-images: ## The core, conductor, smokescreen and fakeanthropic images, tagged e2e (the harness loads them into kind).
+	$(MAKE) images image-fakeanthropic IMAGE_TAG=e2e
 
 ##@ Spikes
 

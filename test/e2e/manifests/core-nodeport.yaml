@@ -1,0 +1,22 @@
+# Core's public port on NodePort 30080 for e2e (Task 28a), so the test client
+# and a browser reach http://luma.e2e.test:30080 (kind's extraPortMappings),
+# the URL Core knows itself by (core.publicUrl). The chart's own Service
+# luma-core is ClusterIP, as a site's ingress wants it; this one selects the
+# same pods: release luma, component core.
+apiVersion: v1
+kind: Service
+metadata:
+  name: luma-core-nodeport
+  labels:
+    app.kubernetes.io/name: luma-e2e
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: luma
+    app.kubernetes.io/instance: luma
+    app.kubernetes.io/component: core
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      nodePort: 30080

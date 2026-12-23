@@ -3065,7 +3065,7 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
     - `networkPolicy.enabled: false` (S44): the policy is defence in depth, never relied on, so e2e proves TokenReview and the Origin guard alone; and its 401/403 probes come from test pods (and NodePort traffic) that an enforcing kind CNI would drop before Core answers.
   - Test values are obviously fake (`e2e-not-a-secret-…`).
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - **Auth and chat:**
     - `TestLoginAndMe`: over `http://`, the login cookie is `luma_login_dev` and the session cookie `luma_dev` (S17); `GET /v1/me` returns the mock person, a `budget` and `maintenance: false`.
     - `TestManifestImagesPinned` (S19).
@@ -3078,11 +3078,34 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
     - `TestRememberHeldAfterWebSearch`: WebSearch in turn 1, remember in turn 2 → pending, and the profile is unchanged.
   - **Internal auth:**
     - `TestConductorLinksWithProjectedToken`: the conductor log has `core link up`, and a pod without the token gets 401 on `/internal/v1/conductor`.
-- [ ] **Step 2: Run** `nix develop -c make e2e`. Expected: FAIL until the harness and values are complete.
-- [ ] **Step 3: Implement the harness and manifests.**
-- [ ] **Step 4: Run** `nix develop -c make e2e`. Expected: PASS. Then add CI job `e2e` (patchbay's shape: keep the cluster on failure, export kind logs, upload `.e2e/` minus the kubeconfig) and add it to `ci-ok`.
-- [ ] **Step 5: The Stage 1D live check (moved here, S17).** With `nix develop -c make e2e-up`, open `http://luma.e2e.test:30080` in a browser, sign in through Dex's mock connector, and send a message that runs a scripted WebSearch. The PWA must load, stream the fake turn and show the WebSearch tool card. Save a screenshot under `.e2e/` (not committed), and give its path in the task report. Then `make e2e-down`.
-- [ ] **Step 6: Commit.** `git add test/e2e docs/e2e.md Makefile .github/workflows/ci.yml go.mod go.sum && git commit -m "e2e: kind harness with TLS Postgres, Dex mock, binding-checking fake"`
+- [x] **Step 2: Run** `nix develop -c make e2e`. Expected: FAIL until the harness and values are complete.
+- [x] **Step 3: Implement the harness and manifests.**
+- [x] **Step 4: Run** `nix develop -c make e2e`. Expected: PASS. Then add CI job `e2e` (patchbay's shape: keep the cluster on failure, export kind logs, upload `.e2e/` minus the kubeconfig) and add it to `ci-ok`.
+- [x] **Step 5: The Stage 1D live check (moved here, S17).** With `nix develop -c make e2e-up`, open `http://luma.e2e.test:30080` in a browser, sign in through Dex's mock connector, and send a message that runs a scripted WebSearch. The PWA must load, stream the fake turn and show the WebSearch tool card. Save a screenshot under `.e2e/` (not committed), and give its path in the task report. Then `make e2e-down`.
+- [x] **Step 6: Commit.** `git add test/e2e docs/e2e.md Makefile .github/workflows/ci.yml go.mod go.sum && git commit -m "e2e: kind harness with TLS Postgres, Dex mock, binding-checking fake"`
+
+  **Done 2026-12-23.** Deviations and evidence:
+  - **Three product bugs, found and fixed in their own commits first.** Each has a unit or int test that fails without its fix, plus a note in its own task.
+    - The conductor dropped a session's first `turn.send`, which Core sends right behind `host.open` (Task 19c). Every first turn hung until Core's 15-minute cap.
+    - The conductor's link had no handshake timeout (Task 19c). After a Core rollout, a redial to the old pod's address hung for 138 s.
+    - The PWA called `crypto.randomUUID`, which a plain-http page does not have (Task 21). Every send threw before reaching Core.
+  - **No client-go or e2e-framework.** The harness drives kind, kubectl and helm, all from the flake, as CLIs. It keeps patchbay's lifecycle: TestMain, a budget under `-test.timeout`, `LUMA_E2E_REUSE` and `LUMA_E2E_KEEP`, and diagnostics in `.e2e/diagnostics/`. `go.mod` is unchanged. client-go would have added a large k8s module tree to the one root `go.mod` for a test harness.
+  - **Extra files.**
+    - `manifests/core-nodeport.yaml`: the chart's `luma-core` Service is ClusterIP only.
+    - `client_test.go`: the test client.
+    - `images_test.go`: `TestManifestImagesPinned`, with no build tag, so `make test` runs it too. It has a self-test, `TestUnpinnedImagesAreCaught`.
+    - Make target `e2e-images` (`images` and `image-fakeanthropic` with `IMAGE_TAG=e2e`).
+  - **The fake's image** is local and never pulled. The manifest names it `${FAKEANTHROPIC_IMAGE}`, which the harness fills in. That placeholder is the only image the pin test lets through. The fake's records come out through a `records` sidecar (the pinned curl image) by `kubectl exec … tar`, because the fake's distroless image has no shell.
+  - **Dex** renders its config into `/tmp`, so it needs a `/tmp` emptyDir under a read-only root.
+  - **The kind node is v1.33.12**, not galaxy's v1.33.13: kind v0.33.0 publishes 1.33 only up to .12. `kind.yaml` says so.
+  - **An extra test, `TestTurnAfterCoreRestart`.** It restarts Core, so it runs last, and requires a completed turn within 45 s. Whether a redial loses the race with kube-proxy varies from run to run. In one reused-cluster run it did: the conductor logged `core link handshake timed out`, and the link was back 13 s after the loss.
+  - **On a reused cluster** the harness restarts the deployments that run local images, plus the gateway and the fake. The gateway reads the tokens the harness just rotated only at start; before this restart was added, the gateway answered the conductor 401 for three minutes. The fake restarts so every script starts at its first step.
+  - **The memory tests assert two fields of the tool part.** The card's `summary` is the fact. `result` is what the tool told the model ("Saved.", or "Saved for review: …").
+  - **Evidence.**
+    - `make e2e`: all 11 tests pass on a fresh cluster.
+    - `LUMA_E2E_REUSE=1`: the same 11 pass on the reused cluster (65 s).
+    - CI: job `e2e (kind)`, now in `ci-ok`.
+    - Step 5: headless Chromium over CDP with `--host-resolver-rules="MAP *.e2e.test 127.0.0.1"`. It loaded the PWA, signed in through Dex's mock, streamed `[[fake:browser]]` with the WebSearch card ("Searched the web for …") and the bold markdown, and logged no page exceptions. Screenshot: `.e2e/browser-check.png`, not committed.
 
 ### Task 28b: The e2e suite: egress, guard, failure handling and guarantees
 

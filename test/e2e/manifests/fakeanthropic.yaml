@@ -1,0 +1,104 @@
+# fakeanthropic for e2e (Task 28a): the gateway's upstream (values
+# gateway.upstream: fakeanthropic:8443, no TLS), with the thinking-binding
+# check on. Turns come from test/e2e/scripts.json, which the harness puts in
+# ConfigMap fakeanthropic-scripts; a test selects its script with a
+# [[fake:<name>]] marker in its message (test/fakeanthropic/README.md).
+#
+# The fake records every request into an emptyDir. Its image is distroless,
+# with no shell or tar, so the records sidecar (the pinned curl image, which
+# has busybox) shares the directory and uid 65532: the harness streams the
+# records out with `kubectl exec -c records -- tar`.
+#
+# The fake's image is built locally (`make e2e-images`) and loaded into kind
+# by the harness, never pulled: the harness puts its name in place of
+# ${FAKEANTHROPIC_IMAGE}, the one image TestManifestImagesPinned lets go
+# without a digest.
+# The binding key is synthetic (hex of "e2e-not-a-secret-binding-key").
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fakeanthropic
+  labels:
+    app.kubernetes.io/name: fakeanthropic
+spec:
+  replicas: 1
+  # One process holds every script's step counter: never two at once.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fakeanthropic
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: fakeanthropic
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: fakeanthropic
+          image: ${FAKEANTHROPIC_IMAGE}
+          imagePullPolicy: Never
+          args:
+            - --listen=0.0.0.0:8443
+            - --record-dir=/records
+            - --scripts=/scripts/scripts.json
+            - --binding-key-hex=6532652d6e6f742d612d7365637265742d62696e64696e672d6b6579
+          ports:
+            - name: http
+              containerPort: 8443
+          volumeMounts:
+            - name: records
+              mountPath: /records
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 2
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+        - name: records
+          image: curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
+          command: ["sleep", "infinity"]
+          volumeMounts:
+            - name: records
+              mountPath: /records
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: records
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: scripts
+          configMap:
+            name: fakeanthropic-scripts
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fakeanthropic
+  labels:
+    app.kubernetes.io/name: fakeanthropic
+spec:
+  selector:
+    app.kubernetes.io/name: fakeanthropic
+  ports:
+    - name: http
+      port: 8443
+      targetPort: http

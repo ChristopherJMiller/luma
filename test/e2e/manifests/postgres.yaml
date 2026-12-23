@@ -1,0 +1,148 @@
+# Postgres for e2e (Task 28a): plain postgres:16 with TLS on, as the real
+# site's Postgres serves it. An initContainer writes a self-signed
+# certificate with the image's own openssl into an emptyDir, as uid 999 with
+# mode 0600 (Postgres refuses a key anyone else can read), and the server
+# runs with ssl=on. Core and the conductor connect with PGSSLMODE=require,
+# which encrypts without verifying, so the self-signed certificate serves.
+#
+# Roles as Core expects them: luma_core owns database luma (Core migrates it,
+# then grants luma_conductor its few privileges and reads them back), and
+# luma_conductor exists before Core starts. hostssl-only pg_hba: a plain-text
+# connection is refused. Data lives in an emptyDir: every run starts empty,
+# except a reused cluster's (LUMA_E2E_REUSE).
+#
+# Synthetic: these passwords are not secrets; the harness writes the same
+# ones into the luma-core-db and luma-conductor-db Secrets.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  labels:
+    app.kubernetes.io/name: postgres
+data:
+  10-luma.sql: |
+    CREATE ROLE luma_core LOGIN PASSWORD 'e2e-not-a-secret-core-db';
+    CREATE ROLE luma_conductor LOGIN PASSWORD 'e2e-not-a-secret-conductor-db';
+    CREATE DATABASE luma OWNER luma_core;
+  pg_hba.conf: |
+    # TLS only, beyond the server's own socket.
+    local   all  all                 trust
+    hostssl all  all  0.0.0.0/0      scram-sha-256
+    hostssl all  all  ::/0           scram-sha-256
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  labels:
+    app.kubernetes.io/name: postgres
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: postgres
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: tls
+          image: postgres:16.16-trixie@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
+          command:
+            - sh
+            - -ec
+            - |
+              umask 077
+              openssl req -x509 -newkey rsa:2048 -nodes -days 7 \
+                -subj /CN=postgres -addext subjectAltName=DNS:postgres \
+                -keyout /tls/server.key -out /tls/server.crt 2>/dev/null
+              chmod 0600 /tls/server.key /tls/server.crt
+              ls -ln /tls
+          volumeMounts:
+            - name: tls
+              mountPath: /tls
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      containers:
+        - name: postgres
+          image: postgres:16.16-trixie@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
+          args:
+            - -c
+            - ssl=on
+            - -c
+            - ssl_cert_file=/tls/server.crt
+            - -c
+            - ssl_key_file=/tls/server.key
+            - -c
+            - hba_file=/etc/postgres/pg_hba.conf
+          env:
+            - name: POSTGRES_PASSWORD
+              value: e2e-not-a-secret-superuser
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - name: postgres
+              containerPort: 5432
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d/10-luma.sql
+              subPath: 10-luma.sql
+              readOnly: true
+            - name: init
+              mountPath: /etc/postgres/pg_hba.conf
+              subPath: pg_hba.conf
+              readOnly: true
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+            periodSeconds: 2
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: run
+          emptyDir: {}
+        - name: tls
+          emptyDir: {}
+        - name: init
+          configMap:
+            name: postgres-init
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  labels:
+    app.kubernetes.io/name: postgres
+spec:
+  selector:
+    app.kubernetes.io/name: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
