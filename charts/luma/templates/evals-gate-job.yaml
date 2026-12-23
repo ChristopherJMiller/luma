@@ -1,0 +1,27 @@
+{{- /*
+The gate suite against a new release (Task 26b; the deploy plan's "Upgrading
+Luma"): rendered only with evals.gateJob.render, by
+`helm template --show-only templates/evals-gate-job.yaml | kubectl apply -f -`.
+It brings its own gateway, the release's image as a native sidecar carrying
+only the ci route, its key and its bearer, so it needs no token guard.
+*/}}
+{{- if and .Values.enabled .Values.evals.gateJob.render }}
+{{- $url := "http://127.0.0.1:8080/ci" }}
+{{- $sidecar := include "luma.gateJobGateway" . }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: luma-evals-gate
+  labels:
+    {{- include "luma.componentLabels" (dict "ctx" $ "component" "evals") | nindent 4 }}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 1800
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        {{- include "luma.componentLabels" (dict "ctx" $ "component" "evals") | nindent 8 }}
+    spec:
+      {{- include "luma.evalsPodSpec" (dict "ctx" $ "suite" "gate" "gateway" $url "args" (list "--gateway" $url) "sidecar" $sidecar "extraVolumes" (include "luma.gateJobGatewayVolume" .)) | nindent 6 }}
+{{- end }}

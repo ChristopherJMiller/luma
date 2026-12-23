@@ -64,12 +64,18 @@ internalSecretName: site-internal
 gateway:
   replicas: 3
   anthropicSecretName: site-anthropic
+  upstream:
+    host: fakeanthropic.luma-e2e.svc
+    port: 8443
+    tls: false
 egress:
   web:
     image:
       digest: sha256:3333333333333333333333333333333333333333333333333333333333333333
     extraDenyRanges:
       - 203.0.113.0/24
+    allowRanges:
+      - 10.244.0.0/16
     denyAddresses:
       - 198.51.100.7
     acl:
@@ -80,8 +86,13 @@ evals:
   enabled: true
   nightlySchedule: "0 3 * * *"
   weeklySchedule: "0 4 * * 1"
+  existingConfigMap: site-evals
+  gateJob:
+    render: true
 usageReconcile:
   enabled: true
+  schedule: "15 8 * * *"
+  timeZone: America/Los_Angeles
   keys:
     luma-all: luma-gateway
   adminKeySecretName: site-anthropic-admin

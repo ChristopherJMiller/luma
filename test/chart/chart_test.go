@@ -276,6 +276,9 @@ type probe struct {
 		Path string `yaml:"path"`
 		Port any    `yaml:"port"`
 	} `yaml:"httpGet"`
+	TCPSocket *struct {
+		Port any `yaml:"port"`
+	} `yaml:"tcpSocket"`
 }
 
 type envVar struct {
@@ -371,10 +374,10 @@ func pods(t *testing.T, objs []object) []pod {
 	return out
 }
 
-func mustWorkload(t *testing.T, objs []object, kind, name string) workload {
+func mustDeployment(t *testing.T, objs []object, name string) workload {
 	t.Helper()
 	var w workload
-	mustFind(t, objs, kind, name).decode(t, &w)
+	mustFind(t, objs, "Deployment", name).decode(t, &w)
 	return w
 }
 
@@ -539,7 +542,7 @@ func TestImagesPinnedByDigestWhenSet(t *testing.T) {
 func TestConductorRecreateSingleReplica(t *testing.T) {
 	objs := render(t, minimal)
 	for _, name := range []string{"luma-conductor", "luma-core"} {
-		w := mustWorkload(t, objs, "Deployment", name)
+		w := mustDeployment(t, objs, name)
 		if w.Spec.Replicas == nil || *w.Spec.Replicas != 1 {
 			t.Errorf("%s replicas = %v, want 1", name, val(w.Spec.Replicas))
 		}
@@ -689,9 +692,16 @@ func requiredIn(t *testing.T, re *regexp.Regexp, files ...string) []string {
 	return out
 }
 
-// TestEnvCoversC6: every C6 variable of Core and the conductor that has no
-// default is set on its container, and the chart-internal ones carry C6's
-// values (S6). Task 26b extends the table to evals and reconcile.
+// batchPods are the CronJob containers of the evals and the reconcile:
+// (kind, workload, container) per C6 program.
+var batchPods = map[string][3]string{
+	"evals":     {"CronJob", "luma-evals-nightly", "evals"},
+	"reconcile": {"CronJob", "luma-usage-reconcile", "reconcile"},
+}
+
+// TestEnvCoversC6: every C6 variable of Core, the conductor, the evals and
+// the reconcile that has no default is set on its container, and the
+// chart-internal ones carry C6's values (S6).
 func TestEnvCoversC6(t *testing.T) {
 	sa := func(name string) string { return "system:serviceaccount:" + namespace + ":" + name }
 	wants := map[string][]envWant{
@@ -741,13 +751,42 @@ func TestEnvCoversC6(t *testing.T) {
 			{name: "PGUSER", secret: "luma-conductor-db", key: "username"},
 			{name: "PGPASSWORD", secret: "luma-conductor-db", key: "password"},
 		},
+		"evals": {
+			{name: "LUMA_GATEWAY_URL", value: "http://luma-gateway:8080/ci"},
+			{name: "LUMA_GATEWAY_TOKEN", secret: "luma-internal", key: "GATEWAY_TOKEN_CI"},
+			{name: "LUMA_EGRESS_PROXY", value: "http://luma-egress-web:4750"},
+			{name: "LUMA_CORE_HTTP_URL", value: "http://luma-core-internal:8081"},
+			{name: "LUMA_CORE_TOKEN_FILE", value: "/var/run/secrets/luma/core/token"},
+			{name: "LUMA_CLI_PATH", value: "/opt/claude-cli/claude"},
+			{name: "LUMA_DATA_DIR", value: "/var/lib/luma"},
+			{name: "TMPDIR", value: "/var/lib/luma/tmp"},
+			{name: "LUMA_IMAGE", value: "ghcr.io/christopherjmiller/luma-conductor:0.1.0"},
+		},
+		"reconcile": {
+			{name: "LUMA_ANTHROPIC_ADMIN_KEY_FILE", value: "/run/secrets/anthropic-admin/key"},
+			{name: "LUMA_CORE_HTTP_URL", value: "http://luma-core-internal:8081"},
+			{name: "LUMA_CORE_TOKEN_FILE", value: "/var/run/secrets/luma/core/token"},
+			{name: "LUMA_RECONCILE_KEYS", value: "luma-ci=luma-gateway-ci,luma-interactive=luma-gateway-interactive"},
+		},
 	}
-	objs := render(t, minimal)
+	objs := render(t, minimal, evalsSchedules, "usageReconcile.enabled=true")
+	specOf := func(c string) podSpec {
+		if b, ok := batchPods[c]; ok {
+			return podOf(t, objs, b[0], b[1]).spec
+		}
+		return deploymentPod(t, objs, "luma-"+c)
+	}
+	containerOf := func(c string) string {
+		if b, ok := batchPods[c]; ok {
+			return b[2]
+		}
+		return c
+	}
 	for c, ws := range wants {
 		for i := range ws {
-			ws[i].container = c
+			ws[i].container = containerOf(c)
 		}
-		checkEnv(t, c, deploymentPod(t, objs, "luma-"+c), ws)
+		checkEnv(t, c, specOf(c), ws)
 	}
 
 	// Every variable the programs require has a row above.
@@ -757,6 +796,11 @@ func TestEnvCoversC6(t *testing.T) {
 			"conductor/src/site.ts", "conductor/src/pgconfig.ts"),
 	}
 	required["conductor"] = append(required["conductor"], "TMPDIR") // site.ts checks it by hand
+	// The evals load the conductor's site config for the ci source, plus LUMA_IMAGE.
+	required["evals"] = append(requiredIn(t, regexp.MustCompile(`required\('([A-Z0-9_]+)'\)`), "conductor/src/site.ts"),
+		requiredIn(t, regexp.MustCompile(`'([A-Z0-9_]+) is required`), "conductor/src/evals/spec.ts")...)
+	required["evals"] = append(required["evals"], "TMPDIR")
+	required["reconcile"] = requiredIn(t, regexp.MustCompile(`([A-Z0-9_]+) is not set`), "core/cmd/luma-core/reconcile.go")
 	for c, names := range required {
 		for _, n := range names {
 			if !slices.ContainsFunc(wants[c], func(w envWant) bool { return w.name == n }) {
@@ -769,8 +813,10 @@ func TestEnvCoversC6(t *testing.T) {
 	for c, vars := range map[string][]string{
 		"core":      {"LUMA_KUBE_TOKEN_FILE", "LUMA_KUBE_CA_FILE", "LUMA_CONFIG_DIR", "LUMA_REGISTRY_FILE"},
 		"conductor": {"LUMA_CORE_TOKEN_FILE", "LUMA_DATA_DIR", "TMPDIR"},
+		"evals":     {"LUMA_CORE_TOKEN_FILE", "LUMA_DATA_DIR", "TMPDIR"},
+		"reconcile": {"LUMA_ANTHROPIC_ADMIN_KEY_FILE", "LUMA_CORE_TOKEN_FILE"},
 	} {
-		ct := deploymentPod(t, objs, "luma-"+c).container(t, c)
+		ct := specOf(c).container(t, containerOf(c))
 		for _, v := range vars {
 			path := ct.mustEnv(t, v).Value
 			if _, _, ok := ct.mountFor(path); !ok {
@@ -850,7 +896,7 @@ func TestNoRegistryChecksumAnnotation(t *testing.T) {
 				}
 			}
 		}
-		w := mustWorkload(t, objs, "Deployment", "luma-core")
+		w := mustDeployment(t, objs, "luma-core")
 		for k := range w.Spec.Template.Metadata.Annotations {
 			if strings.HasPrefix(k, "checksum/") {
 				t.Errorf("%s: core carries %q; Core watches its config and registry", values, k)
@@ -1192,6 +1238,39 @@ func TestProjectedTokenAudienceAndTTL(t *testing.T) {
 			t.Errorf("volume mount %s at %s is writable", m.Name, m.MountPath)
 		}
 	}
+
+	// The evals and the reconcile: the conductor's Core-audience token.
+	batch := render(t, allFeatures)
+	for _, w := range []struct{ kind, name, container string }{
+		{"CronJob", "luma-evals-nightly", "evals"}, {"CronJob", "luma-evals-weekly", "evals"},
+		{"Job", "luma-evals-gate", "evals"}, {"CronJob", "luma-usage-reconcile", "reconcile"},
+	} {
+		var spec podSpec
+		for _, p := range pods(t, batch) {
+			if p.kind == w.kind && p.name == w.name {
+				spec = p.spec
+			}
+		}
+		c := spec.container(t, w.container)
+		name, mp, ok := c.mountFor("/var/run/secrets/luma/core/token")
+		if !ok || mp != "/var/run/secrets/luma/core" {
+			t.Errorf("%s: the core token mount = %q at %q, want /var/run/secrets/luma/core", w.name, name, mp)
+			continue
+		}
+		v := spec.volume(t, name)
+		if v.Projected == nil || len(v.Projected.Sources) != 1 || v.Projected.Sources[0].ServiceAccountToken == nil {
+			t.Errorf("%s volume %s = %+v, want one projected serviceAccountToken", w.name, name, v)
+			continue
+		}
+		if tok := *v.Projected.Sources[0].ServiceAccountToken; tok.Audience != "luma-core-internal" || tok.ExpirationSeconds != 600 || tok.Path != "token" {
+			t.Errorf("%s token = %+v, want audience luma-core-internal, 600 s, path token", w.name, tok)
+		}
+		for _, m := range c.VolumeMounts {
+			if !m.ReadOnly && m.Name != "data" {
+				t.Errorf("%s: volume mount %s at %s is writable", w.name, m.Name, m.MountPath)
+			}
+		}
+	}
 }
 
 func TestCoreTokenReviewBinding(t *testing.T) {
@@ -1407,7 +1486,7 @@ func TestCoreNetworkPolicy(t *testing.T) {
 		}
 		var np policy
 		nps[0].decode(t, &np)
-		coreSel := mustWorkload(t, objs, "Deployment", "luma-core").Spec.Selector.MatchLabels
+		coreSel := mustDeployment(t, objs, "luma-core").Spec.Selector.MatchLabels
 		if !reflect.DeepEqual(np.Spec.PodSelector.MatchLabels, coreSel) {
 			t.Errorf("%s: podSelector %v, want Core's selector %v", label, np.Spec.PodSelector.MatchLabels, coreSel)
 		}
@@ -1482,34 +1561,63 @@ func TestConductorRequestIncludesEmptyDir(t *testing.T) {
 
 // ---- Conductor paths (S34, S35) ----
 
+// cliPods is every pod that runs the CLI: the conductor and the three evals
+// pods (Task 26b extends S34 and S35 to the evals).
+func cliPods(t *testing.T, objs []object) map[string]container {
+	t.Helper()
+	out := map[string]container{"Deployment/luma-conductor": deploymentPod(t, objs, "luma-conductor").container(t, "conductor")}
+	for _, p := range pods(t, objs) {
+		for _, c := range p.spec.all() {
+			if c.Name == "evals" {
+				out[p.String()] = c
+			}
+		}
+	}
+	return out
+}
+
 func TestConductorTmpdirInEmptyDir(t *testing.T) {
-	spec := deploymentPod(t, render(t, minimal), "luma-conductor")
-	ct := spec.container(t, "conductor")
-	tmp := ct.mustEnv(t, "TMPDIR").Value
-	if tmp != "/var/lib/luma/tmp" {
-		t.Errorf("TMPDIR = %q, want /var/lib/luma/tmp", tmp)
+	objs := render(t, allFeatures)
+	cs := cliPods(t, objs)
+	if len(cs) != 4 {
+		t.Errorf("CLI pods = %v, want the conductor, two eval CronJobs and the gate Job", slices.Sorted(mapKeys(cs)))
 	}
-	name, _, ok := ct.mountFor(tmp)
-	if !ok || spec.volume(t, name).EmptyDir == nil {
-		t.Errorf("TMPDIR %s is not in the emptyDir (mount %q)", tmp, name)
+	specs := map[string]podSpec{}
+	for _, p := range pods(t, objs) {
+		specs[p.String()] = p.spec
 	}
-	if d := ct.mustEnv(t, "LUMA_DATA_DIR").Value; !strings.HasPrefix(tmp, d+"/") {
-		t.Errorf("TMPDIR %s is not under LUMA_DATA_DIR %s", tmp, d)
+	for label, ct := range cs {
+		tmp := ct.mustEnv(t, "TMPDIR").Value
+		if tmp != "/var/lib/luma/tmp" {
+			t.Errorf("%s: TMPDIR = %q, want /var/lib/luma/tmp", label, tmp)
+		}
+		name, _, ok := ct.mountFor(tmp)
+		if !ok || specs[label].volume(t, name).EmptyDir == nil {
+			t.Errorf("%s: TMPDIR %s is not in an emptyDir (mount %q)", label, tmp, name)
+		}
+		if d := ct.mustEnv(t, "LUMA_DATA_DIR").Value; !strings.HasPrefix(tmp, d+"/") {
+			t.Errorf("%s: TMPDIR %s is not under LUMA_DATA_DIR %s", label, tmp, d)
+		}
 	}
 }
 
 func TestConductorCLIPath(t *testing.T) {
 	for _, values := range []string{minimal, allFeatures} {
-		ct := deploymentPod(t, render(t, values), "luma-conductor").container(t, "conductor")
-		p := ct.mustEnv(t, "LUMA_CLI_PATH").Value
-		if p != "/opt/claude-cli/claude" {
-			t.Errorf("%s: LUMA_CLI_PATH = %q, want /opt/claude-cli/claude", values, p)
-		}
-		if strings.Contains(p, "claude.exe") || strings.Contains(p, "node_modules") {
-			t.Errorf("%s: LUMA_CLI_PATH %q is the npm stub", values, p)
-		}
-		if !slices.Equal(ct.Command, []string{"/nodejs/bin/node"}) || !slices.Equal(ct.Args, []string{"/app/dist/main.js"}) {
-			t.Errorf("%s: conductor runs %v %v, want /nodejs/bin/node /app/dist/main.js", values, ct.Command, ct.Args)
+		for label, ct := range cliPods(t, render(t, values)) {
+			p := ct.mustEnv(t, "LUMA_CLI_PATH").Value
+			if p != "/opt/claude-cli/claude" {
+				t.Errorf("%s: %s LUMA_CLI_PATH = %q, want /opt/claude-cli/claude", values, label, p)
+			}
+			if strings.Contains(p, "claude.exe") || strings.Contains(p, "node_modules") {
+				t.Errorf("%s: %s LUMA_CLI_PATH %q is the npm stub", values, label, p)
+			}
+			wantArgs := []string{"/app/dist/main.js"}
+			if ct.Name == "evals" {
+				wantArgs = []string{"/app/dist/evals/main.js"}
+			}
+			if !slices.Equal(ct.Command, []string{"/nodejs/bin/node"}) || len(ct.Args) == 0 || ct.Args[0] != wantArgs[0] {
+				t.Errorf("%s: %s runs %v %v, want /nodejs/bin/node %s", values, label, ct.Command, ct.Args, wantArgs[0])
+			}
 		}
 	}
 }

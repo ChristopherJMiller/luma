@@ -1,0 +1,41 @@
+{{- if and .Values.enabled .Values.evals.enabled }}
+{{- $e := .Values.evals }}
+{{- if not $e.existingConfigMap }}
+# The golden tasks: agents/*/evals/*.yaml, flat (make check-chart-sync).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: luma-evals
+  labels:
+    {{- include "luma.componentLabels" (dict "ctx" $ "component" "evals") | nindent 4 }}
+data:
+  {{- (.Files.Glob "files/evals/*.yaml").AsConfig | nindent 2 }}
+{{- end }}
+{{- range $suite := list "nightly" "weekly" }}
+{{- $schedule := get $e (printf "%sSchedule" $suite) }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: luma-evals-{{ $suite }}
+  labels:
+    {{- include "luma.componentLabels" (dict "ctx" $ "component" "evals") | nindent 4 }}
+spec:
+  schedule: {{ required (printf "evals.%sSchedule is required when evals.enabled" $suite) $schedule | quote }}
+  concurrencyPolicy: Forbid
+  suspend: {{ $.Values.shed }}
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 1800
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            {{- include "luma.componentLabels" (dict "ctx" $ "component" "evals") | nindent 12 }}
+        spec:
+          {{- include "luma.evalsPodSpec" (dict "ctx" $ "suite" $suite "gateway" "http://luma-gateway:8080/ci") | nindent 10 }}
+{{- end }}
+{{- end }}

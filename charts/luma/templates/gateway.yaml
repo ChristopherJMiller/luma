@@ -1,0 +1,154 @@
+{{- if and .Values.enabled .Values.gateway.enabled }}
+{{- $g := .Values.gateway }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: luma-gateway
+  labels:
+    {{- include "luma.componentLabels" (dict "ctx" $ "component" "gateway") | nindent 4 }}
+spec:
+  replicas: {{ include "luma.replicas" (dict "ctx" $ "n" $g.replicas) }}
+  selector:
+    matchLabels:
+      {{- include "luma.selectorLabels" (dict "ctx" $ "component" "gateway") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "luma.componentLabels" (dict "ctx" $ "component" "gateway") | nindent 8 }}
+      annotations:
+        checksum/config: {{ include "luma.gatewayConfig" (dict "ctx" $ "routes" (list "interactive" "ci")) | sha256sum }}
+    spec:
+      serviceAccountName: luma-gateway
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- include "luma.podSecurityContext" . | nindent 8 }}
+      {{- with $g.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $g.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      affinity:
+        {{- if $g.affinity }}
+        {{- toYaml $g.affinity | nindent 8 }}
+        {{- else }}
+        # Spread the replicas across nodes where the cluster allows.
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    {{- include "luma.selectorLabels" (dict "ctx" $ "component" "gateway") | nindent 20 }}
+        {{- end }}
+      initContainers:
+        # Equal bearers would let each route's token open the other's
+        # workspace; the chart cannot compare Secret values, so the pod
+        # refuses to start instead. Prints no value.
+        - name: token-guard
+          image: {{ include "luma.image" (dict "ctx" $ "image" .Values.core.image) }}
+          imagePullPolicy: IfNotPresent
+          command: ["/luma-core"]
+          args: ["gateway-token-check"]
+          env:
+            - name: GATEWAY_TOKEN_INTERACTIVE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.internalSecretName }}
+                  key: GATEWAY_TOKEN_INTERACTIVE
+            - name: GATEWAY_TOKEN_CI
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.internalSecretName }}
+                  key: GATEWAY_TOKEN_CI
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 32Mi
+          securityContext:
+            {{- include "luma.containerSecurityContext" . | nindent 12 }}
+      containers:
+        - name: gateway
+          image: {{ include "luma.image" (dict "ctx" $ "image" $g.image) }}
+          imagePullPolicy: IfNotPresent
+          args: ["-f", "/etc/agentgateway/config.yaml"]
+          # The admin port (127.0.0.1:15000) is never listed, probed or
+          # published.
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: metrics
+              containerPort: 15020
+            - name: ready
+              containerPort: 15021
+          env:
+            - name: GATEWAY_TOKEN_INTERACTIVE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.internalSecretName }}
+                  key: GATEWAY_TOKEN_INTERACTIVE
+            - name: GATEWAY_TOKEN_CI
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.internalSecretName }}
+                  key: GATEWAY_TOKEN_CI
+          volumeMounts:
+            - name: config
+              mountPath: /etc/agentgateway
+              readOnly: true
+            - name: anthropic
+              mountPath: /run/secrets/anthropic
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /healthz/ready
+              port: ready
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            {{- toYaml $g.resources | nindent 12 }}
+          securityContext:
+            {{- include "luma.containerSecurityContext" . | nindent 12 }}
+      volumes:
+        - name: config
+          configMap:
+            name: luma-gateway
+        - name: anthropic
+          secret:
+            secretName: {{ $g.anthropicSecretName }}
+            items:
+              - key: ANTHROPIC_KEY_INTERACTIVE
+                path: interactive
+              - key: ANTHROPIC_KEY_CI
+                path: ci
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: luma-gateway
+  labels:
+    {{- include "luma.componentLabels" (dict "ctx" $ "component" "gateway") | nindent 4 }}
+spec:
+  selector:
+    {{- include "luma.selectorLabels" (dict "ctx" $ "component" "gateway") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+    - name: metrics
+      port: 15020
+      targetPort: metrics
+      protocol: TCP
+{{- end }}

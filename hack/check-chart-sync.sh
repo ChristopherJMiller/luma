@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# check-chart-sync: the chart's copies of agents/ equal the originals, byte
-# for byte (Task 26a). Helm reads files only from inside the chart, so the
-# chart carries copies:
-#   agents/<id>/AGENT.md       -> charts/luma/files/agents/<id>.agent.md
-#   agents/models.yaml         -> charts/luma/files/models.yaml
-#   agents/<id>/evals/*.yaml   -> charts/luma/files/evals/*.yaml (flat)
+# check-chart-sync: the chart's copies of agents/ and of the canonical gateway
+# config equal the originals, byte for byte (Tasks 26a, 26b). Helm reads files
+# only from inside the chart, so the chart carries copies:
+#   agents/<id>/AGENT.md            -> charts/luma/files/agents/<id>.agent.md
+#   agents/models.yaml              -> charts/luma/files/models.yaml
+#   agents/<id>/evals/*.yaml        -> charts/luma/files/evals/*.yaml (flat)
+#   test/gateway/agentgateway.yaml  -> charts/luma/files/agentgateway.yaml (S8)
 # Fails on a copy that differs, a missing copy, or a copy with no original.
 # Fix with: hack/check-chart-sync.sh --write
 set -euo pipefail
@@ -26,6 +27,7 @@ for md in agents/*/AGENT.md; do
 	want[$files/agents/$id.agent.md]=$md
 done
 want[$files/models.yaml]=agents/models.yaml
+want[$files/agentgateway.yaml]=test/gateway/agentgateway.yaml
 for ev in agents/*/evals/*.yaml; do
 	[[ -f $ev ]] || continue
 	copy=$files/evals/$(basename "$ev")
@@ -59,7 +61,7 @@ for copy in "$files"/agents/* "$files"/evals/*; do
 done
 
 if ((problems > 0)); then
-	echo "check-chart-sync: $problems problem(s); hack/check-chart-sync.sh --write copies agents/ into the chart" >&2
+	echo "check-chart-sync: $problems problem(s); hack/check-chart-sync.sh --write copies the originals into the chart" >&2
 	exit 1
 fi
 $write && echo "check-chart-sync: wrote ${#want[@]} files" || echo "check-chart-sync: ok (${#want[@]} files)"

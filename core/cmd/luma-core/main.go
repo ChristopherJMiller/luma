@@ -1,7 +1,8 @@
 // Command luma-core is Core. `serve` runs the server (serve.go);
 // `config-check` loads and validates its environment (C6);
 // `maintenance on|off|status` switches maintenance mode through the loopback
-// admin API, run inside the pod with `kubectl exec` (S12). The hidden
+// admin API, run inside the pod with `kubectl exec` (S12);
+// `gateway-token-check` is the gateway pod's token guard (tokencheck.go). The hidden
 // `pdf-pages` is Core's PDF page counter, which Core starts as a child of
 // itself (S57d): a PDF on stdin, its page count on stdout.
 package main
@@ -35,6 +36,7 @@ commands:
   maintenance status    print enabled=<bool> running_turns=<n> open_hosts=<n>
   usage-reconcile [--day YYYY-MM-DD]
                         post Anthropic's daily cost per gateway key to Core (default: two days back, UTC)
+  gateway-token-check   exit 1 unless GATEWAY_TOKEN_INTERACTIVE and GATEWAY_TOKEN_CI are set and differ
 `
 
 const defaultAdminListen = "127.0.0.1:8082"
@@ -88,6 +90,8 @@ func run(ctx context.Context, args []string, env func(string) string, stdout, st
 			return 1
 		}
 		return 0
+	case "gateway-token-check":
+		return runGatewayTokenCheck(args[1:], env, stderr)
 	case attachments.PDFPagesCommand:
 		return attachments.RunPDFPages(os.Stdin, stdout)
 	}

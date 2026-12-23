@@ -1,0 +1,86 @@
+{{- if and .Values.enabled .Values.usageReconcile.enabled }}
+{{- $r := .Values.usageReconcile }}
+{{- /*
+LUMA_RECONCILE_KEYS (S45): target=key pairs, by target name. Helm merges a
+site's keys into the defaults, so a site's {luma-all: <key>} (one key for
+both classes) would arrive with luma-interactive and luma-ci beside it,
+which luma-core refuses: luma-all stands alone, and the defaults drop.
+*/}}
+{{- $keys := $r.keys }}
+{{- if hasKey $keys "luma-all" }}
+{{- $keys = pick $keys "luma-all" }}
+{{- end }}
+{{- $pairs := list }}
+{{- range $t := keys $keys | sortAlpha }}
+{{- $pairs = append $pairs (printf "%s=%s" $t (get $keys $t)) }}
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: luma-usage-reconcile
+  labels:
+    {{- include "luma.componentLabels" (dict "ctx" $ "component" "usage-reconcile") | nindent 4 }}
+spec:
+  schedule: {{ $r.schedule | quote }}
+  timeZone: {{ $r.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  suspend: {{ .Values.shed }}
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 600
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            {{- include "luma.componentLabels" (dict "ctx" $ "component" "usage-reconcile") | nindent 12 }}
+        spec:
+          serviceAccountName: luma-usage-reconcile
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          restartPolicy: Never
+          priorityClassName: {{ .Values.priorityClass.name }}
+          securityContext:
+            {{- include "luma.podSecurityContext" . | nindent 12 }}
+          {{- with include "luma.placement" (dict "v" $r) | trim }}
+          {{- . | nindent 10 }}
+          {{- end }}
+          containers:
+            - name: reconcile
+              image: {{ include "luma.image" (dict "ctx" $ "image" .Values.core.image) }}
+              imagePullPolicy: IfNotPresent
+              # A one-off replaces args only: ["usage-reconcile", "--day", "YYYY-MM-DD"] (D10).
+              command: ["/luma-core"]
+              args: ["usage-reconcile"]
+              env:
+                - name: LUMA_ANTHROPIC_ADMIN_KEY_FILE
+                  value: /run/secrets/anthropic-admin/key
+                - name: LUMA_CORE_HTTP_URL
+                  value: http://luma-core-internal:8081
+                - name: LUMA_CORE_TOKEN_FILE
+                  value: /var/run/secrets/luma/core/token
+                - name: LUMA_RECONCILE_KEYS
+                  value: {{ join "," $pairs | quote }}
+              volumeMounts:
+                - name: anthropic-admin
+                  mountPath: /run/secrets/anthropic-admin
+                  readOnly: true
+                - name: core-token
+                  mountPath: /var/run/secrets/luma/core
+                  readOnly: true
+              resources:
+                {{- toYaml $r.resources | nindent 16 }}
+              securityContext:
+                {{- include "luma.containerSecurityContext" . | nindent 16 }}
+          volumes:
+            # The only pod that mounts the admin key.
+            - name: anthropic-admin
+              secret:
+                secretName: {{ $r.adminKeySecretName }}
+                items:
+                  - key: ANTHROPIC_ADMIN_KEY
+                    path: key
+            {{- include "luma.coreTokenVolume" . | nindent 12 }}
+{{- end }}

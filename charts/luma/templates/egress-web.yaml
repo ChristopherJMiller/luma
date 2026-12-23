@@ -1,0 +1,130 @@
+{{- if and .Values.enabled .Values.egress.web.enabled }}
+{{- $w := .Values.egress.web }}
+{{- $config := tpl (.Files.Get "files/smokescreen-config.yaml.tpl") . }}
+{{- /*
+The ACL (smokescreen egress ACL v1). No service has a role, so every request
+takes `default`: action open, with the global deny list still applied (it is
+checked before the policy). api.anthropic.com stays reachable (S33): the
+CLI's WebFetch domain check goes there through HTTPS_PROXY, and a denial
+fails every WebFetch. An entry that matches it fails the render, with
+smokescreen's own matching: lowercased, a trailing dot dropped, and `*.x`
+matching x's subdomains (never x itself).
+*/}}
+{{- /*
+Go folds an IPv4-mapped CIDR to IPv4, so smokescreen holds ::ffff:0:0/96 as
+0.0.0.0/0: a deny range refusing every IPv4 host, or an allow range (checked
+first) admitting every private one. smokescreen denies IPv4-mapped
+addresses itself.
+*/}}
+{{- range $r := concat $w.denyRanges $w.extraDenyRanges ($w.allowRanges | default list) }}
+{{- $l := lower (toString $r) }}
+{{- if or (hasPrefix "::ffff:" $l) (hasPrefix "0:0:0:0:0:ffff:" $l) }}
+{{- fail (printf "egress.web: range %q is IPv4-mapped, which smokescreen reads as an IPv4 range (::ffff:0:0/96 is 0.0.0.0/0); it denies IPv4-mapped addresses itself" $r) }}
+{{- end }}
+{{- end }}
+{{- $deny := concat $w.acl.globalDenyList $w.acl.extraGlobalDenyList }}
+{{- $host := "api.anthropic.com" }}
+{{- range $entry := $deny }}
+{{- $g := lower (trimSuffix "." (toString $entry)) }}
+{{- if or (eq $g $host) (and (hasPrefix "*." $g) (hasSuffix (trimPrefix "*" $g) $host)) }}
+{{- fail (printf "egress.web.acl: %q denies %s, which the CLI's WebFetch domain check needs (S33)" $entry $host) }}
+{{- end }}
+{{- end }}
+{{- $acl := dict "version" "v1" "services" (list) "default" (dict "name" "default" "project" "luma" "action" "open") "global_deny_list" $deny }}
+{{- $aclYaml := toYaml $acl }}
+# smokescreen `web`: WebFetch's egress proxy (HTTPS_PROXY). Pods roll on a
+# config or ACL change (checksum/config, checksum/acl).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: luma-egress-web
+  labels:
+    {{- include "luma.componentLabels" (dict "ctx" $ "component" "egress-web") | nindent 4 }}
+data:
+  config.yaml: |
+    {{- $config | nindent 4 }}
+  acl.yaml: |
+    {{- $aclYaml | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: luma-egress-web
+  labels:
+    {{- include "luma.componentLabels" (dict "ctx" $ "component" "egress-web") | nindent 4 }}
+spec:
+  replicas: {{ include "luma.replicas" (dict "ctx" $ "n" 1) }}
+  selector:
+    matchLabels:
+      {{- include "luma.selectorLabels" (dict "ctx" $ "component" "egress-web") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "luma.componentLabels" (dict "ctx" $ "component" "egress-web") | nindent 8 }}
+      annotations:
+        checksum/config: {{ $config | sha256sum }}
+        checksum/acl: {{ $aclYaml | sha256sum }}
+    spec:
+      serviceAccountName: luma-egress-web
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # smokescreen drains open connections for exit_timeout (20s).
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        {{- include "luma.podSecurityContext" . | nindent 8 }}
+      {{- with include "luma.placement" (dict "v" $w) | trim }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      containers:
+        - name: smokescreen
+          image: {{ include "luma.image" (dict "ctx" $ "image" $w.image) }}
+          imagePullPolicy: IfNotPresent
+          args: ["--config-file", "/etc/smokescreen/config.yaml", "--expose-prometheus-metrics", "--prometheus-port", "9810"]
+          ports:
+            - name: proxy
+              containerPort: 4750
+            - name: metrics
+              containerPort: 9810
+          volumeMounts:
+            - name: config
+              mountPath: /etc/smokescreen
+              readOnly: true
+          readinessProbe:
+            tcpSocket:
+              port: proxy
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: proxy
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            {{- toYaml $w.resources | nindent 12 }}
+          securityContext:
+            {{- include "luma.containerSecurityContext" . | nindent 12 }}
+      volumes:
+        - name: config
+          configMap:
+            name: luma-egress-web
+---
+# The one Service of the smokescreen pods: the deploy plan's alerts select
+# service="luma-egress-web" (D18).
+apiVersion: v1
+kind: Service
+metadata:
+  name: luma-egress-web
+  labels:
+    {{- include "luma.componentLabels" (dict "ctx" $ "component" "egress-web") | nindent 4 }}
+spec:
+  selector:
+    {{- include "luma.selectorLabels" (dict "ctx" $ "component" "egress-web") | nindent 4 }}
+  ports:
+    - name: proxy
+      port: 4750
+      targetPort: proxy
+      protocol: TCP
+    - name: metrics
+      port: 9810
+      targetPort: metrics
+      protocol: TCP
+{{- end }}

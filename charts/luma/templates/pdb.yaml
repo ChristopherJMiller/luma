@@ -1,0 +1,15 @@
+{{- /* Only with two or more replicas: minAvailable 1 over a single
+replica would block every node drain. */}}
+{{- if and .Values.enabled .Values.gateway.enabled (ge (int .Values.gateway.replicas) 2) }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: luma-gateway
+  labels:
+    {{- include "luma.componentLabels" (dict "ctx" $ "component" "gateway") | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "luma.selectorLabels" (dict "ctx" $ "component" "gateway") | nindent 6 }}
+{{- end }}

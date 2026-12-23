@@ -2989,7 +2989,7 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
 
   Discord is a site value (the deploy plan's `extraGlobalDenyList`).
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
   - **Gateway:**
     - `TestRenderedGatewayConfigMatchesSpikeConfig`: YAML-equal to the canonical file after the test fills the `__UPSTREAM_*__` tokens with the same values (S8; `{}` for `tls: true`).
     - `TestGatewayUpstreamTLSMapping` (S26): `tls: true` renders every route's `backendTLS` as `{}`, `tls: false` as `null`; the ConfigMap never contains `backendTLS: true` or `backendTLS: false`.
@@ -3017,10 +3017,23 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
     - `TestEnvCoversC6` is extended to the evals and reconcile containers, and Task 26a's `TestConductorTmpdirInEmptyDir` and `TestConductorCLIPath` to the evals containers (S34, S35).
     - `TestBatchPodsAdmittedByCoreNetworkPolicy` (S44): the pod templates of `luma-evals-nightly`, `luma-evals-weekly`, `luma-evals-gate` and `luma-usage-reconcile` carry `app.kubernetes.io/component` `evals` (the three evals pods) or `usage-reconcile`, plus the release's instance label, so Task 26a's NetworkPolicy `luma-core` admits them to `:8081`.
   - **Monitors:** `TestServiceMonitorLabels`.
-- [ ] **Step 2: Run** `nix develop -c make chart-test` and `go test ./core/cmd/luma-core/`. Expected: FAIL.
-- [ ] **Step 3: Write the templates** and `gateway-token-check`.
-- [ ] **Step 4: Run** `nix develop -c make chart-test lint test-go`. Expected: PASS.
-- [ ] **Step 5: Commit.** `git add charts test/chart core/cmd/luma-core && git commit -m "chart: agentgateway (token guard), smokescreen web, eval and reconcile CronJobs, gate Job, monitors"`
+- [x] **Step 2: Run** `nix develop -c make chart-test` and `go test ./core/cmd/luma-core/`. Expected: FAIL.
+- [x] **Step 3: Write the templates** and `gateway-token-check`.
+- [x] **Step 4: Run** `nix develop -c make chart-test lint test-go`. Expected: PASS.
+- [x] **Step 5: Commit.** `git add charts test/chart core/cmd/luma-core && git commit -m "chart: agentgateway (token guard), smokescreen web, eval and reconcile CronJobs, gate Job, monitors"`
+  **Done 2026-12-23.** Deviations and evidence:
+  - **Tests.** The new tests live in `test/chart/edge_test.go` (same package); `chart_test.go` carries the extensions (TestEnvCoversC6's evals and reconcile rows, derived from `site.ts`, `evals/spec.ts` and `reconcile.go`; the S34/S35 and token tests over the evals pods). `mustWorkload` became `mustDeployment` (unparam: every caller passed `Deployment`). The ci values gain `gateway.upstream` (fakeanthropic, 8443, no TLS), `egress.web.allowRanges`, `evals.existingConfigMap`, `evals.gateJob.render` and a reconcile schedule and time zone.
+  - **`::ffff:0:0/96` left the default deny ranges** (its own commit, a Task 26a default): Go reads it as `0.0.0.0/0`, so smokescreen denied every IPv4 host (C8's note). The chart now fails to render on an IPv4-mapped deny **or allow** range: as an allow range, checked first, it would admit every private address.
+  - **`luma-all` stands alone.** Helm merges a site's `usageReconcile.keys` into the defaults, so the deploy plan's `{luma-all: luma-gateway}` would have rendered three pairs, which `luma-core` refuses. With `luma-all` present, the chart renders it alone; otherwise every target by name.
+  - **The PDB renders only with `gateway.replicas` ≥ 2**: `minAvailable: 1` over one replica would block every drain.
+  - **`gateway-token-check` takes no arguments** (exit 2 with usage), and trims surrounding space before comparing, so two bearers that differ only there fail.
+  - **The gate Job** sets `LUMA_GATEWAY_URL` to its sidecar as well as `--gateway`; the sidecar gets the ci-only config through `-c`, and a startupProbe on `:15021`.
+  - **The evals' data emptyDir is disk-backed** (`sizeLimit: 1Gi`): a Memory one would count against the evals' request.
+  - **Evidence.**
+    - Every rendered gateway config (minimal, all-features, and the gate Job's through `-c`) passes the pinned agentgateway's `--validate-only`. Loaded live against fakeanthropic, each route answers its own bearer (200) and refuses the other's (401). It forwards `/v1/messages?beta=true` with the route's key as `x-api-key` and never the bearer, and returns 404 for unlisted paths and, in the gate config, for `/interactive`.
+    - smokescreen v0.1.0, built from `hack/smokescreen`, loads the rendered config and ACL. It tunnels `api.anthropic.com` and `example.com` and refuses (407) `pastebin.com`, `webhook.site`, `foo.webhook.site`, `x.ngrok.io`, `hooks.slack.com`, `10.1.2.3`, `169.254.169.254`, `::ffff:10.1.2.3`, `::ffff:8.8.8.8` and `64:ff9b::808:808`.
+    - kubeconform `-strict` passes every object in the minimal, all-features and shed renders, ServiceMonitors included (CRDs-catalog schema).
+    - 43 of 43 template mutations fail a test.
 
 ### Task 28a: The e2e suite on kind: harness and core flows
 

@@ -1,0 +1,32 @@
+{{- if and .Values.enabled .Values.serviceMonitor.enabled }}
+{{- /* component -> the Service it scrapes (each has a port named metrics). */}}
+{{- $monitors := list (list "core" "luma-core" "luma-core-internal") (list "conductor" "luma-conductor" "luma-conductor") }}
+{{- if .Values.gateway.enabled }}
+{{- $monitors = append $monitors (list "gateway" "luma-gateway" "luma-gateway") }}
+{{- end }}
+{{- if .Values.egress.web.enabled }}
+{{- $monitors = append $monitors (list "egress-web" "luma-egress-web" "luma-egress-web") }}
+{{- end }}
+{{- range $m := $monitors }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ index $m 1 }}
+  labels:
+    {{- include "luma.componentLabels" (dict "ctx" $ "component" (index $m 0)) | nindent 4 }}
+    {{- with $.Values.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  namespaceSelector:
+    matchNames:
+      - {{ $.Release.Namespace }}
+  selector:
+    matchLabels:
+      {{- include "luma.selectorLabels" (dict "ctx" $ "component" (index $m 0)) | nindent 6 }}
+  endpoints:
+    - port: metrics
+      path: /metrics
+{{- end }}
+{{- end }}
