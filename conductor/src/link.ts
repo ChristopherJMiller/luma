@@ -23,12 +23,20 @@ export interface LinkHandlers {
   log: Logger
   /** Retry, ping and rpc timers (tests drive them). */
   clock?: Clock
+  /** How long a dial may take to upgrade (tests shorten it); HANDSHAKE_TIMEOUT_MS. */
+  handshakeTimeoutMs?: number
 }
 
 const BACKOFF_MIN_MS = 1_000
 const BACKOFF_MAX_MS = 30_000
 /** Core pings every 10 s (P30); a link with no ping for this long is lost. */
 const PING_TIMEOUT_MS = 30_000
+/**
+ * A dial that has not upgraded by then is abandoned and retried. Found by
+ * e2e (Task 28a): after a Core restart, a dial to the old pod's address
+ * hung for the kernel's SYN retries (138 s) with no timeout.
+ */
+const HANDSHAKE_TIMEOUT_MS = 10_000
 /** A memory rpc Core has not answered by then fails the tool call (upstream_error). */
 const RPC_TIMEOUT_MS = 30_000
 /** Core's readLimit is 1 MiB of frame; Core → conductor frames carry attachments inline. */
@@ -123,7 +131,12 @@ export class CoreLink implements CoreRpc {
       this.retry()
       return
     }
-    const ws = new WebSocket(this.url, { headers: { authorization: `Bearer ${token}` }, perMessageDeflate: false, maxPayload: MAX_PAYLOAD })
+    const ws = new WebSocket(this.url, {
+      headers: { authorization: `Bearer ${token}` },
+      perMessageDeflate: false,
+      maxPayload: MAX_PAYLOAD,
+      handshakeTimeout: this.h.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS,
+    })
     this.ws = ws
     let settled = false
     ws.on('unexpected-response', (req, res) => {
@@ -151,8 +164,9 @@ export class CoreLink implements CoreRpc {
     ws.on('message', (data, isBinary) => {
       if (this.ws === ws) this.receive(data, isBinary)
     })
-    ws.on('error', () => {
+    ws.on('error', (e: Error) => {
       // 'close' follows; the error text may hold the URL's details, so it is not logged.
+      if (e.message === 'Opening handshake has timed out') this.h.log.warn('core link handshake timed out')
     })
     ws.on('close', (code) => {
       if (settled || this.ws !== ws) return

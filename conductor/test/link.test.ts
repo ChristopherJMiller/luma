@@ -1,4 +1,5 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { type AddressInfo, createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Hello, HostSpec, LinkFrame } from '@luma/protocol'
@@ -332,6 +333,37 @@ describe('CoreLink', () => {
     await waitFor(() => logs.withMsg('turn.send dropped: no ready host').length === 1, 5_000, 'the drop')
     expect(logs.withMsg('host open failed')).toHaveLength(1)
     expect(pool.calls.filter((c) => c[0] === 'send')).toEqual([])
+  })
+
+  it('a dial that never completes its handshake is abandoned and retried (e2e: a restarted Core)', async () => {
+    // A Core pod that went away mid-rollout: the TCP connect, or the
+    // upgrade, never answers. Without a handshake timeout the link waited
+    // out the kernel's SYN retries (138 s in the e2e cluster).
+    const accepted: Socket[] = []
+    const silent = createServer((s) => void accepted.push(s))
+    await new Promise<void>((r) => silent.listen(0, '127.0.0.1', r))
+    cleanups.push(
+      () => new Promise<void>((r) => silent.close(() => r())),
+      () => accepted.forEach((s) => s.destroy()),
+    )
+    const clock = new ManualClock()
+    const dir = mkdtempSync(join(tmpdir(), 'luma-link-'))
+    const tokenFile = join(dir, 'token')
+    writeFileSync(tokenFile, 'token-a-not-a-secret\n')
+    const logs = new LogCapture()
+    const url = `ws://127.0.0.1:${(silent.address() as AddressInfo).port}/internal/v1/conductor`
+    const link = new CoreLink(url, tokenFile, { pool: spyPool(), hello: HELLO, log: newLogger(logs), clock, handshakeTimeoutMs: 200 })
+    cleanups.push(
+      () => rmSync(dir, { recursive: true, force: true }),
+      () => link.stop(),
+    )
+    link.connect()
+    await waitFor(() => accepted.length === 1, 5_000, 'the first dial')
+    await waitFor(() => clock.dues().length === 1, 5_000, 'a retry scheduled after the handshake timeout')
+    expect(link.up).toBe(false)
+    clock.runNext()
+    await waitFor(() => accepted.length === 2, 5_000, 'the second dial')
+    expect(logs.withMsg('core link handshake timed out')).toHaveLength(1)
   })
 
   it('a turn.send with no ready host is dropped, logged by ids only', async () => {
