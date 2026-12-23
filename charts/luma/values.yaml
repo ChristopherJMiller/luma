@@ -140,6 +140,9 @@ egress:
     nodeSelector: {}
     tolerations: []
     # smokescreen already denies these; they are listed to state intent.
+    # Never ::ffff:0:0/96: Go reads an IPv4-mapped CIDR as 0.0.0.0/0, so it
+    # would deny every IPv4 host. smokescreen denies IPv4-mapped addresses
+    # itself.
     denyRanges:
       - 10.0.0.0/8
       - 172.16.0.0/12
@@ -153,7 +156,6 @@ egress:
       - 240.0.0.0/4
       - fc00::/7
       - fe80::/10
-      - ::ffff:0:0/96
       - ::1/128
       - 64:ff9b::/96
       - 64:ff9b:1::/48

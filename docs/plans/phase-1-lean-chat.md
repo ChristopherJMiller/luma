@@ -598,8 +598,10 @@ The registries are created **before their first users** (S3): every Core descrip
 ```
 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8, 0.0.0.0/8,
 192.0.0.0/24, 198.18.0.0/15, 240.0.0.0/4,
-fc00::/7, fe80::/10, ::ffff:0:0/96, ::1/128, 64:ff9b::/96, 64:ff9b:1::/48, 2002::/16, 2001::/32
+fc00::/7, fe80::/10, ::1/128, 64:ff9b::/96, 64:ff9b:1::/48, 2002::/16, 2001::/32
 ```
+
+Not `::ffff:0:0/96`, which the spec lists (found at Task 26b's smokescreen run, 2026-12-23). Go's `net.ParseCIDR` folds an IPv4-mapped network to 4 bytes, so smokescreen held it as `0.0.0.0/0` and denied every IPv4 host, `api.anthropic.com` included ("Deny: User Configured"). smokescreen v0.1.0 denies IPv4-mapped addresses itself (`addrHasIPv6Embedding`), with NAT64, 6to4 and Teredo, so the spec's intent holds. The chart fails to render on a deny range in `::ffff:` (Task 26b).
 
 **Service accounts:** `luma-core`, `luma-conductor`, `luma-gateway`, `luma-egress-web`, `luma-evals` and `luma-usage-reconcile`.
 - Every pod sets `automountServiceAccountToken: false`. Tokens arrive only through explicit projected volumes:
