@@ -3126,7 +3126,7 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
   - `egress.web.acl.extraGlobalDenyList: [chrismiller.xyz, "*.chrismiller.xyz"]`, because our domains are a site value, not a chart default (S6);
   - `core.budget.monthlyUsd: 20`, so one $17 eval run crosses 80 % within the $25 eval cap (S6).
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - **Egress and guard:**
     - `TestEgressDeniesHomeAndOurDomains`: from a curl pod (explicit `runAsUser: 65532`) via `luma-egress-web:4750`:
       - `https://10.0.0.1`, `https://192.168.0.1`, `https://chrismiller.xyz`, `https://x.chrismiller.xyz` and `https://[fc00::1]` each return CONNECT status **407** (`%{http_connect}`) with an `X-Smokescreen-Error` header;
@@ -3148,10 +3148,24 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
   - **Budget and logs:**
     - `TestBudgetWarning`: with `monthlyUsd: 20`, post an eval run costing **17** (≤ the $25 eval cap) → `/v1/me.budget.warn` is true and `ratio ≥ 0.85` (S6).
     - `TestNoContentInLogs`: the test's unique marker is absent from every Luma pod's log.
-- [ ] **Step 2: Run** `nix develop -c make e2e`. Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `nix develop -c make e2e`. Expected: PASS.
-- [ ] **Step 5: Commit.** `git add test/e2e go.mod go.sum && git commit -m "e2e: egress, WebFetch guard, internal principals, restarts, maintenance, shed"`
+- [x] **Step 2: Run** `nix develop -c make e2e`. Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** `nix develop -c make e2e`. Expected: PASS.
+- [x] **Step 5: Commit.** `git add test/e2e go.mod go.sum && git commit -m "e2e: egress, WebFetch guard, internal principals, restarts, maintenance, shed"`
+- **Done 2026-12-23.** Decisions and findings:
+  - **One bug found, fixed first in its own commit:** the conductor's shutdown and maintenance closes stored a cut turn as a complete, empty answer (Task 19b's "Errors"). `TestConductorRestartMidTurn` failed on it; the conductor's int tests now cover both closes.
+  - **No red run before the infrastructure.** The tests and the harness pieces (CoreDNS, the redirector, the CA, the values) were written together, so Step 2's FAIL was the first run's: 10 of 14 new tests passed. The four failures were the bug above and three test mistakes: the CLI wraps a hook's denial as `PreToolUse:<tool> hook error: <reason>`, the Core image's binary is `/luma-core` (distroless, no PATH), and a metrics read raced the conductor's restart. Mutation runs stand in for the red run of the egress values: without `allowRanges`, `TestWebFetchGuardInCluster` fails (the CLI's domain check is refused: "Unable to verify if domain public.e2e.test is safe to fetch"); without `extraGlobalDenyList`, `TestEgressDeniesHomeAndOurDomains` fails for both of our names.
+  - **The fake gains `hold_ms`** (its own commit): a streamed reply stays open after `message_start` and `ping`. Each held script has a normal second step, because the fake answers the first marker of the last user message, and a CLI that merged the cut-off message with the next would pick the held one. Observed: the resumed request keeps the cut-off message as its own user message, before the next one.
+  - **The redirector** is `nginxinc/nginx-unprivileged:1.31.7-alpine` (by digest), run as `nginx -g 'daemon off;'` with a read-only root and `/tmp` an emptyDir. `to` is used undecoded, so the tests pass it unencoded. Its certificate and the CA come from the harness (`e2ePKI`, fresh per install); the CA's key is dropped.
+  - **The redirect is the guard's to refuse, not smokescreen's:** CLI 2.1.303 reports a redirect to another host (`REDIRECT DETECTED`) instead of following it, and the scripted follow-up fetch of the target is denied by the guard. Smokescreen decides on exactly two requests for the probe's turn, both allowed: `api.anthropic.com:443` (the domain check) and `public.e2e.test:443`.
+  - **Smokescreen's metrics have no host label.** The tests count its requests by the ACL counters (`acl_allow` + `acl_deny` + `acl_report`: one decision per request) and name the hosts from its `CANONICAL-PROXY-DECISION` log lines (`requested_host`).
+  - **The guard Job adds `--redirect-probe https://public.e2e.test/r?to=https://10.96.0.1/`** to `--suite guard`, so the suite's second case runs too; it reports 2 passed, 0 failed.
+  - **`TestInternalPrincipalsEnforced` has a positive control:** the evals token on `eval-runs` with an empty body gets 400, so the 403s are the principal check, not a bad token. The probes mount a projected token as the chart does; the gateway probes take their bearers from the Secret as env, never on a command line.
+  - **`TestBudgetWarning`'s run is fixed** (suite nightly, finished 2026-01-01T00:17:00Z): Core keys an eval run by suite and finish time, so a reused cluster stores it once and stays at the same figure.
+  - **Eviction** is seen through the conductor's metrics: every host closed (`luma_conductor_hosts` sums to 0), then `luma_conductor_cli_spawns_total{reason="resume"}` +1. The read-only root is checked from the pod spec: `readOnlyRootFilesystem` on every container, and `/var/lib/luma` the only writable mount.
+  - Every test that restarts or stops something leaves the release serving turns, so file order (`e2e`, `failure`, `security`) carries nothing. The plan's go.mod change was not needed: `gopkg.in/yaml.v3` was already a direct dependency.
+  - **Metrics are read through the API server's pod proxy**, not the Service's: right after a Core rollout the relinking conductor is not Ready, so its Service has no endpoint (a fresh run failed `TestFourthWebSearchDenied` on it). 28a's `TestLoginAndMe` now expects the e2e cap, $20.
+  - **Evidence:** all 25 tests (23 on the cluster, the 2 pin tests) pass on a fresh cluster in 222 s, which is then deleted; a reused cluster runs the 4 tests that had failed in 120 s. The gate (`make lint test chart-test check-versions check-chart-sync vulncheck`) passes: 0 lint issues, conductor 242 tests.
 
 ### Task 29: Publish and release jobs, operations docs, first release candidate
 

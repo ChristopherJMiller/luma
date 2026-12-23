@@ -1,0 +1,134 @@
+# The redirector (Task 28b, S6): the e2e suite's stand-in for the internet,
+# on a fixed ClusterIP that CoreDNS answers for public.e2e.test and
+# api.anthropic.com (the harness's patchCoreDNS). Its certificate, for both
+# names, comes from the e2e CA the conductor trusts (Secret redirector-tls,
+# made by the harness).
+#
+# - https://public.e2e.test/r?to=<url> answers 302 to <url>, so a WebFetch
+#   the guard allows can redirect to one it denies. `to` is used as given,
+#   not decoded: the tests pass it unencoded.
+# - As api.anthropic.com it answers the CLI's WebFetch domain check
+#   (/api/web/domain_info?domain=<d>) as Spike S12's connectproxy.ts does,
+#   so WebFetch works offline. Nothing else on that name answers.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: redirector-nginx
+  labels:
+    app.kubernetes.io/name: redirector
+data:
+  default.conf: |
+    server {
+        listen 8443 ssl default_server;
+        server_name public.e2e.test;
+        ssl_certificate /etc/redirector/tls/tls.crt;
+        ssl_certificate_key /etc/redirector/tls/tls.key;
+        location = /r {
+            return 302 $arg_to;
+        }
+        location / {
+            return 404;
+        }
+    }
+    server {
+        listen 8443 ssl;
+        server_name api.anthropic.com;
+        ssl_certificate /etc/redirector/tls/tls.crt;
+        ssl_certificate_key /etc/redirector/tls/tls.key;
+        location = /api/web/domain_info {
+            default_type application/json;
+            return 200 '{"domain":"$arg_domain","can_fetch":true}';
+        }
+        location / {
+            return 404;
+        }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redirector
+  labels:
+    app.kubernetes.io/name: redirector
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: redirector
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: redirector
+      annotations:
+        # The certificate is replaced on every install; the harness restarts
+        # this Deployment on a reused cluster.
+        e2e.luma/tls-secret: redirector-tls
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nginx
+          image: nginxinc/nginx-unprivileged:1.31.7-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
+          # nginx itself, not the image's entrypoint scripts, which try to
+          # rewrite the (read-only) config.
+          command: ["nginx", "-g", "daemon off;"]
+          ports:
+            - name: https
+              containerPort: 8443
+          readinessProbe:
+            tcpSocket:
+              port: https
+            periodSeconds: 2
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/nginx/conf.d
+              readOnly: true
+            - name: tls
+              mountPath: /etc/redirector/tls
+              readOnly: true
+            # The pid file and the temp paths of the image's nginx.conf.
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: redirector-nginx
+        - name: tls
+          secret:
+            secretName: redirector-tls
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redirector
+  labels:
+    app.kubernetes.io/name: redirector
+spec:
+  # Fixed: CoreDNS's hosts block and egress.web.allowRanges name it.
+  clusterIP: 10.96.100.100
+  selector:
+    app.kubernetes.io/name: redirector
+  ports:
+    - name: https
+      port: 443
+      targetPort: https

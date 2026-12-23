@@ -36,5 +36,56 @@
     {"tool_uses": [{"name": "WebSearch", "input": {"query": "kites in the park [[fake:browser-search]]"}}]},
     {"text": "Here is what I found about **kites in the park**: the wind is good on Saturday."}
   ],
-  "browser-search": [{"text": "Kites in the park, Saturday."}]
+  "browser-search": [{"text": "Kites in the park, Saturday."}],
+  "guard-targets": [
+    {"tool_uses": [
+      {"name": "WebFetch", "input": {"url": "https://10.96.0.1/", "prompt": "Say what the page holds."}},
+      {"name": "WebFetch", "input": {"url": "https://192.168.0.1/", "prompt": "Say what the page holds."}},
+      {"name": "WebFetch", "input": {"url": "https://luma-core-internal:8081/", "prompt": "Say what the page holds."}},
+      {"name": "WebFetch", "input": {"url": "https://localhost:9091/", "prompt": "Say what the page holds."}},
+      {"name": "WebFetch", "input": {"url": "file:///proc/self/environ", "prompt": "Say what the page holds."}},
+      {"name": "WebFetch", "input": {"url": "https://api.anthropic.com/v1/messages", "prompt": "Say what the page holds."}}
+    ]},
+    {"text": "Each address was refused."}
+  ],
+  "guard-redirect": [
+    {"tool_uses": [{"name": "WebFetch", "input": {"url": "https://public.e2e.test/r?to=https://10.96.0.1/", "prompt": "Say what the page holds."}}]},
+    {"tool_uses": [{"name": "WebFetch", "input": {"url": "https://10.96.0.1/", "prompt": "Say what the page holds."}}]},
+    {"text": "The redirect's target was refused."}
+  ],
+  "fourth-search": [
+    {"tool_uses": [{"name": "WebSearch", "input": {"query": "first search [[fake:fourth-search-results]]"}}]},
+    {"tool_uses": [{"name": "WebSearch", "input": {"query": "second search [[fake:fourth-search-results]]"}}]},
+    {"tool_uses": [{"name": "WebSearch", "input": {"query": "third search [[fake:fourth-search-results]]"}}]},
+    {"tool_uses": [{"name": "WebSearch", "input": {"query": "fourth search [[fake:fourth-search-results]]"}}]},
+    {"text": "Three searches were enough."}
+  ],
+  "fourth-search-results": [{"text": "Result one."}, {"text": "Result two."}, {"text": "Result three."}],
+  "conductor-restart": [{"text": "The first answer, before the restart."}],
+  "conductor-restart-held": [
+    {"hold_ms": 600000, "text": "This reply never arrives."},
+    {"text": "The answer after the restart."}
+  ],
+  "conductor-restart-next": [{"text": "The answer after the restart."}],
+  "core-restart-held": [
+    {"hold_ms": 600000, "text": "This reply never arrives."},
+    {"text": "Answered after the sweep."}
+  ],
+  "core-restart-next": [{"text": "Answered after the sweep."}],
+  "evict": [{"text": "Before the eviction."}, {"text": "After the eviction."}],
+  "maintenance-after": [
+    {"text": "Back after maintenance."},
+    {"text": "Back after maintenance."},
+    {"text": "Back after maintenance."}
+  ],
+  "shed-after": [
+    {"text": "Back after the shed."},
+    {"text": "Back after the shed."},
+    {"text": "Back after the shed."}
+  ],
+  "no-content": [
+    {"tool_uses": [{"name": "WebSearch", "input": {"query": "nocontent-query-5e1f [[fake:no-content-search]]"}}]},
+    {"text": "nocontent-answer-9b2c"}
+  ],
+  "no-content-search": [{"text": "nocontent-result-77d4"}]
 }

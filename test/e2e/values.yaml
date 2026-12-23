@@ -19,6 +19,10 @@ core:
   database:
     host: postgres
     credentialsSecret: luma-core-db
+  # One $17 eval run (the evals cap is $25) crosses the 80 % warning (S6,
+  # TestBudgetWarning).
+  budget:
+    monthlyUsd: 20
   resources:
     requests:
       cpu: 20m
@@ -32,6 +36,10 @@ conductor:
     digest: ""
   database:
     credentialsSecret: luma-conductor-db
+  # The e2e CA (the harness's e2ePKI): the CLI trusts the redirector.
+  extraCaCertsConfigMap: luma-e2e-ca
+  # TestEvictThenResumeUnderRestrictedPod waits out one idle minute.
+  idleMinutes: 1
   # A CI runner has 16 GiB: request less than a site's 2 GiB, keep the limit.
   resources:
     requests:
@@ -52,6 +60,12 @@ egress:
       repository: luma-smokescreen
       tag: e2e
       digest: ""
+    # The redirector's fixed ClusterIP (manifests/redirector.yaml), the only
+    # private address smokescreen may reach.
+    allowRanges: [10.96.100.100/32]
+    acl:
+      # Our domains are a site value, not a chart default (S6).
+      extraGlobalDenyList: [chrismiller.xyz, "*.chrismiller.xyz"]
 # e2e runs the evals entrypoint as a one-off Job when it needs one (Task
 # 28b); no CronJobs.
 evals:

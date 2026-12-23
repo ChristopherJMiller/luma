@@ -15,6 +15,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -563,4 +564,312 @@ func parseRequest(t *testing.T, r record) apiRequest {
 		t.Fatalf("request %d: %v", r.Seq, err)
 	}
 	return req
+}
+
+// toolResult is one tool_result block of a request's last user message.
+type toolResult struct {
+	ID      string
+	IsError bool
+	Text    string
+}
+
+// lastToolResults is the tool results the request's last user message
+// carries, in order.
+func lastToolResults(t *testing.T, r record) []toolResult {
+	t.Helper()
+	req := parseRequest(t, r)
+	for i := len(req.Messages) - 1; i >= 0; i-- {
+		if req.Messages[i].Role != "user" {
+			continue
+		}
+		var out []toolResult
+		var raw []struct {
+			Type      string          `json:"type"`
+			ToolUseID string          `json:"tool_use_id"`
+			IsError   bool            `json:"is_error"`
+			Content   json.RawMessage `json:"content"`
+		}
+		if json.Unmarshal(req.Messages[i].Content, &raw) != nil {
+			return nil
+		}
+		for _, b := range raw {
+			if b.Type != "tool_result" {
+				continue
+			}
+			var text []string
+			for _, c := range blocks(t, b.Content) {
+				text = append(text, c.Text)
+			}
+			out = append(out, toolResult{ID: b.ToolUseID, IsError: b.IsError, Text: strings.Join(text, "\n")})
+		}
+		return out
+	}
+	return nil
+}
+
+// waitMain waits until the fake has seen at least n main requests holding
+// the marker, and returns them.
+func waitMain(t *testing.T, marker string, n int) []record {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		if rs := mainWith(records(t), marker); len(rs) >= n {
+			return rs
+		}
+		if time.Now().After(deadline) || h.ctx.Err() != nil {
+			t.Fatalf("the fake never saw %d main requests with %s", n, marker)
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// ---- pods, metrics and logs ----
+
+// probeOpts describe a one-off curl pod (probe).
+type probeOpts struct {
+	// serviceAccount runs the pod as that ServiceAccount, with its
+	// Core-audience token at /var/run/secrets/luma/core/token, as the
+	// chart's luma.coreTokenVolume mounts it. Empty: no token at all.
+	serviceAccount string
+	// gatewayTokens puts the luma-internal Secret's two bearers in the
+	// environment as GATEWAY_TOKEN_INTERACTIVE and GATEWAY_TOKEN_CI, so
+	// they never appear on a command line.
+	gatewayTokens bool
+	// script runs under sh -c. It should end in `true`: the test reads its
+	// output, not its exit status.
+	script string
+}
+
+// coreTokenPath is where a probe's Core-audience token is mounted.
+const coreTokenPath = "/var/run/secrets/luma/core/token"
+
+// probe runs a curl pod in the e2e namespace, restricted and as uid 65532,
+// and returns its output.
+func probe(t *testing.T, name string, o probeOpts) string {
+	t.Helper()
+	suffix, err := randomHex(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	container := map[string]any{
+		"name": "probe", "image": curlImage, "command": []string{"sh", "-c", o.script},
+		"securityContext": map[string]any{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": map[string]any{"drop": []string{"ALL"}}},
+	}
+	spec := map[string]any{
+		"automountServiceAccountToken": false,
+		"enableServiceLinks":           false,
+		"securityContext":              map[string]any{"runAsNonRoot": true, "runAsUser": 65532, "runAsGroup": 65532, "seccompProfile": map[string]any{"type": "RuntimeDefault"}},
+		"containers":                   []any{container},
+	}
+	if o.serviceAccount != "" {
+		spec["serviceAccountName"] = o.serviceAccount
+		spec["volumes"] = []any{map[string]any{"name": "core-token", "projected": map[string]any{"sources": []any{
+			map[string]any{"serviceAccountToken": map[string]any{"audience": "luma-core-internal", "expirationSeconds": 600, "path": "token"}},
+		}}}}
+		container["volumeMounts"] = []any{map[string]any{"name": "core-token", "mountPath": "/var/run/secrets/luma/core", "readOnly": true}}
+	}
+	if o.gatewayTokens {
+		var env []any
+		for _, k := range []string{"GATEWAY_TOKEN_INTERACTIVE", "GATEWAY_TOKEN_CI"} {
+			env = append(env, map[string]any{"name": k, "valueFrom": map[string]any{"secretKeyRef": map[string]any{"name": "luma-internal", "key": k}}})
+		}
+		container["env"] = env
+	}
+	overrides, err := json.Marshal(map[string]any{"spec": spec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(h.ctx, 3*time.Minute)
+	defer cancel()
+	out, err := h.kubectl(ctx, "run", name+"-"+suffix, "--rm", "-i", "--quiet", "--restart=Never",
+		"--image="+curlImage, "--overrides="+string(overrides), "--pod-running-timeout=2m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// sections splits a probe's output at its "== <label>" lines.
+func sections(out string) map[string]string {
+	m := map[string]string{}
+	label := ""
+	for line := range strings.SplitSeq(out, "\n") {
+		if l, ok := strings.CutPrefix(line, "== "); ok {
+			label = l
+			continue
+		}
+		m[label] += line + "\n"
+	}
+	return m
+}
+
+// metricsPorts is the component and metrics port behind each Service the
+// tests read metrics from.
+var metricsPorts = map[string]struct {
+	component string
+	port      int
+}{
+	"luma-conductor":  {"conductor", 9091},
+	"luma-egress-web": {"egress-web", 9810},
+}
+
+// metrics reads the metrics of the pod behind a Service through the API
+// server's pod proxy. Not the Service's: a conductor relinking after a
+// Core restart is not Ready, so its Service has no endpoint.
+func metrics(t *testing.T, service string) string {
+	t.Helper()
+	p, ok := metricsPorts[service]
+	if !ok {
+		t.Fatalf("no metrics port for %s", service)
+	}
+	ctx, cancel := context.WithTimeout(h.ctx, 2*time.Minute)
+	defer cancel()
+	var pod string
+	eventually(t, time.Minute, "one running "+p.component+" pod", func() bool {
+		pod = podOf(t, ctx, p.component)
+		return pod != ""
+	})
+	out, err := h.kubectl(ctx, "get", "--raw", fmt.Sprintf("/api/v1/namespaces/%s/pods/%s:%d/proxy/metrics", namespace, strings.TrimPrefix(pod, "pod/"), p.port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// metricSum sums the samples of the named metric whose labels hold every
+// one of labels (each `k="v"`).
+func metricSum(text, name string, labels ...string) float64 {
+	var sum float64
+	for line := range strings.SplitSeq(text, "\n") {
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		sp := strings.LastIndexByte(line, ' ')
+		if sp < 0 {
+			continue
+		}
+		series, value := line[:sp], line[sp+1:]
+		n, lbl, _ := strings.Cut(series, "{")
+		if n != name || !all(labels, func(l string) bool { return strings.Contains(lbl, l) }) {
+			continue
+		}
+		if v, err := strconv.ParseFloat(value, 64); err == nil {
+			sum += v
+		}
+	}
+	return sum
+}
+
+func all[T any](xs []T, f func(T) bool) bool {
+	for _, x := range xs {
+		if !f(x) {
+			return false
+		}
+	}
+	return true
+}
+
+// egressRequests counts the requests smokescreen has decided on: every one
+// gets one ACL decision (acl_allow, acl_deny or acl_report).
+func egressRequests(t *testing.T) float64 {
+	t.Helper()
+	m := metrics(t, "luma-egress-web")
+	return metricSum(m, "acl_allow") + metricSum(m, "acl_deny") + metricSum(m, "acl_report")
+}
+
+// egressDecision is one of smokescreen's CANONICAL-PROXY-DECISION lines:
+// host and verdict only.
+type egressDecision struct {
+	Msg   string    `json:"msg"`
+	Host  string    `json:"requested_host"`
+	Allow bool      `json:"allow"`
+	Type  string    `json:"proxy_type"`
+	Start time.Time `json:"start_time"`
+}
+
+// egressDecisions is smokescreen's decisions on requests that started at or
+// after since.
+func egressDecisions(t *testing.T, since time.Time) []egressDecision {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(h.ctx, time.Minute)
+	defer cancel()
+	out, err := h.kubectl(ctx, "logs", "deployment/luma-egress-web", "--tail=-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ds []egressDecision
+	for line := range strings.SplitSeq(out, "\n") {
+		var d egressDecision
+		if json.Unmarshal([]byte(line), &d) != nil || d.Msg != "CANONICAL-PROXY-DECISION" || d.Start.Before(since) {
+			continue
+		}
+		ds = append(ds, d)
+	}
+	return ds
+}
+
+// eventually polls cond every second until it holds, or fails the test
+// after timeout.
+func eventually(t *testing.T, timeout time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for !cond() {
+		if time.Now().After(deadline) || h.ctx.Err() != nil {
+			t.Fatalf("timed out after %s waiting for %s", timeout, what)
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// lumaPodLogs is the release's pods: name to all their containers' logs.
+func lumaPodLogs(t *testing.T) map[string]string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(h.ctx, 2*time.Minute)
+	defer cancel()
+	names, err := h.kubectl(ctx, "get", "pods", "-l", "app.kubernetes.io/instance="+release, "-o", "name")
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := map[string]string{}
+	for _, p := range strings.Fields(names) {
+		out, err := h.kubectl(ctx, "logs", p, "--all-containers", "--tail=-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		logs[p] = out
+	}
+	return logs
+}
+
+// linkUp waits until Core's conductor link is up again, after a restart of
+// either: a turn completes. Until then a turn fails as
+// conductor_restarted before any model request, so a script step is used
+// only by the turn that completes. It returns the session and the reply.
+func linkUp(t *testing.T, c *client, text string, want string) (session, message) {
+	t.Helper()
+	start := time.Now()
+	for attempt := 1; ; attempt++ {
+		s := c.newSession(t)
+		c.sendMessage(t, s.ID, text)
+		c.waitIdle(t, s.ID)
+		m := c.lastAssistant(t, s)
+		if m.Status == "complete" && m.text() == want {
+			t.Logf("a turn completed after %s (attempt %d)", time.Since(start).Round(time.Second), attempt)
+			return s, m
+		}
+		if m.ErrorCode == nil || *m.ErrorCode != "conductor_restarted" {
+			t.Fatalf("attempt %d: assistant message %s is %s with error %v, want complete or conductor_restarted", attempt, m.ID, m.Status, errCode(m))
+		}
+		if time.Since(start) > 90*time.Second {
+			t.Fatalf("no turn completed within 90 s (%d attempts)", attempt)
+		}
+		time.Sleep(2 * time.Second)
+	}
+}
+
+func errCode(m message) string {
+	if m.ErrorCode == nil {
+		return "none"
+	}
+	return *m.ErrorCode
 }

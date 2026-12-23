@@ -59,8 +59,9 @@ func TestLoginAndMe(t *testing.T) {
 	if me.Person.ID != personID || me.Person.DisplayName != personName || me.Person.Tier != "admin" {
 		t.Errorf("person = %+v, want %s (%s, admin)", me.Person, personID, personName)
 	}
-	if me.Budget == nil || me.Budget.SpentUSD == nil || me.Budget.CapUSD != 200 || me.Budget.Exhausted || me.Budget.ResetsAt == "" {
-		t.Errorf("budget = %+v, want spent set, cap 200, not exhausted, a reset time", me.Budget)
+	// test/e2e/values.yaml's core.budget.monthlyUsd (TestBudgetWarning).
+	if me.Budget == nil || me.Budget.SpentUSD == nil || me.Budget.CapUSD != 20 || me.Budget.Exhausted || me.Budget.ResetsAt == "" {
+		t.Errorf("budget = %+v, want spent set, cap 20, not exhausted, a reset time", me.Budget)
 	}
 	if me.Maintenance == nil || *me.Maintenance {
 		t.Errorf("maintenance = %v, want false", me.Maintenance)

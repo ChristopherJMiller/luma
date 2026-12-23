@@ -15,14 +15,20 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"maps"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -73,8 +79,24 @@ const (
 )
 
 // The deployments setup waits for, in order: the dependencies, then the
-// chart's.
-var deployments = []string{"postgres", "dex", "fakeanthropic", "luma-core", "luma-conductor", "luma-gateway", "luma-egress-web"}
+// chart's (chartDeployments).
+var deployments = append([]string{"postgres", "dex", "fakeanthropic", "redirector"}, chartDeployments...)
+
+// chartDeployments are the chart's Deployments, in rollout order.
+var chartDeployments = []string{"luma-core", "luma-conductor", "luma-gateway", "luma-egress-web"}
+
+// The redirector (manifests/redirector.yaml) stands in for the internet
+// (S6): CoreDNS answers its names with its fixed ClusterIP, which
+// egress.web.allowRanges lets smokescreen reach.
+const (
+	redirectorIP = "10.96.100.100"
+	publicHost   = "public.e2e.test"
+	apiHost      = "api.anthropic.com"
+	// caConfigMap holds the e2e CA (conductor.extraCaCertsConfigMap);
+	// redirectorTLS the redirector's certificate, from that CA.
+	caConfigMap   = "luma-e2e-ca"
+	redirectorTLS = "redirector-tls"
+)
 
 var h *harness
 
@@ -248,6 +270,7 @@ func (h *harness) setup(ctx context.Context) error {
 		fn   func(context.Context) error
 	}{
 		{"cluster", h.setupCluster},
+		{"dns", h.patchCoreDNS},
 		{"images", h.loadImages},
 		{"install", h.install},
 		{"rollout", h.waitForRollout},
@@ -312,6 +335,49 @@ func (h *harness) setupCluster(ctx context.Context) error {
 	return nil
 }
 
+// patchCoreDNS adds a hosts block to CoreDNS that answers the redirector's
+// names with its ClusterIP, then restarts CoreDNS and waits for it (S6).
+// kind's cluster config cannot hold CoreDNS entries. A patched Corefile is
+// left as it is.
+func (h *harness) patchCoreDNS(ctx context.Context) error {
+	sys := []string{"--kubeconfig", h.kubeconfig, "--namespace", "kube-system"}
+	corefile, err := h.run(ctx, "kubectl", append(sys, "get", "configmap", "coredns", "-o", "jsonpath={.data.Corefile}")...)
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(corefile, publicHost) {
+		patched, err := withHostsBlock(corefile)
+		if err != nil {
+			return err
+		}
+		cm, err := configMapYAML("coredns", "Corefile", patched)
+		if err != nil {
+			return err
+		}
+		if _, err := h.exec(ctx, cm, "kubectl", append(sys, "apply", "-f", "-")...); err != nil {
+			return err
+		}
+		if _, err := h.run(ctx, "kubectl", append(sys, "rollout", "restart", "deployment/coredns")...); err != nil {
+			return err
+		}
+	}
+	_, err = h.run(ctx, "kubectl", append(sys, "rollout", "status", "deployment/coredns", "--timeout", rolloutTimeout.String())...)
+	return err
+}
+
+// withHostsBlock puts the redirector's hosts block ahead of the kubernetes
+// plugin in the Corefile's server block. fallthrough sends every other
+// name on.
+func withHostsBlock(corefile string) (string, error) {
+	const anchor = "    kubernetes cluster.local"
+	i := strings.Index(corefile, anchor)
+	if i < 0 {
+		return "", fmt.Errorf("the Corefile has no %q line to put the hosts block before", strings.TrimSpace(anchor))
+	}
+	block := fmt.Sprintf("    hosts {\n        %s %s %s\n        fallthrough\n    }\n", redirectorIP, publicHost, apiHost)
+	return corefile[:i] + block + corefile[i:], nil
+}
+
 // loadImages loads the locally built images into the node. Each is saved
 // for the host's platform only and loaded as an archive: `kind load
 // docker-image` imports every platform an index names, and with Docker's
@@ -340,9 +406,10 @@ func (h *harness) loadImages(ctx context.Context) error {
 	return nil
 }
 
-// install creates the namespace, the site's Secrets (synthetic), the fake's
-// scripts, the e2e manifests and the chart, with what only run time knows
-// (Core's hostAliases) in .e2e/values-runtime.yaml.
+// install creates the namespace, the site's Secrets (synthetic), the e2e CA
+// and the redirector's certificate, the fake's scripts, the e2e manifests
+// and the chart, with what only run time knows (Core's hostAliases) in
+// .e2e/values-runtime.yaml.
 func (h *harness) install(ctx context.Context) error {
 	ns := fmt.Sprintf("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: %s\n", namespace)
 	if _, err := h.exec(ctx, []byte(ns), "kubectl", "--kubeconfig", h.kubeconfig, "apply", "-f", "-"); err != nil {
@@ -353,6 +420,13 @@ func (h *harness) install(ctx context.Context) error {
 		return err
 	}
 	if err := h.apply(ctx, secrets); err != nil {
+		return err
+	}
+	pki, err := e2ePKI()
+	if err != nil {
+		return err
+	}
+	if err := h.apply(ctx, pki); err != nil {
 		return err
 	}
 	scripts, err := os.ReadFile(filepath.Join(h.root, "test", "e2e", "scripts.json"))
@@ -384,24 +458,94 @@ func (h *harness) install(ctx context.Context) error {
 	if err := os.WriteFile(runtimeValues, []byte(v), 0o600); err != nil {
 		return err
 	}
-	if _, err := h.run(ctx, "helm", "upgrade", "--install", release, filepath.Join("charts", "luma"),
-		"--kubeconfig", h.kubeconfig, "--namespace", namespace,
-		"-f", filepath.Join("test", "e2e", "values.yaml"), "-f", runtimeValues); err != nil {
+	if err := h.helmUpgrade(ctx); err != nil {
 		return err
 	}
 	// A reused cluster keeps its pods: restart those that run a local image
 	// (rebuilt under the same tag), the gateway (it reads the gateway
 	// tokens siteSecrets just rotated only at start: a stale one answers
-	// the conductor 401), and the fake, whose scripts' step counters live
-	// in its process.
+	// the conductor 401), the fake, whose scripts' step counters live in
+	// its process, and the redirector, whose certificate e2ePKI just
+	// replaced.
 	if h.reuse {
-		for _, d := range []string{"fakeanthropic", "luma-core", "luma-conductor", "luma-gateway", "luma-egress-web"} {
+		for _, d := range []string{"fakeanthropic", "redirector", "luma-core", "luma-conductor", "luma-gateway", "luma-egress-web"} {
 			if _, err := h.kubectl(ctx, "rollout", "restart", "deployment/"+d); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// helmUpgrade installs or upgrades the release with the e2e values, the
+// run-time values install wrote, and extra (`--set shed=true`).
+func (h *harness) helmUpgrade(ctx context.Context, extra ...string) error {
+	args := append([]string{"upgrade", "--install", release, filepath.Join("charts", "luma"),
+		"--kubeconfig", h.kubeconfig, "--namespace", namespace,
+		"-f", filepath.Join("test", "e2e", "values.yaml"), "-f", filepath.Join(h.root, ".e2e", "values-runtime.yaml")}, extra...)
+	_, err := h.run(ctx, "helm", args...)
+	return err
+}
+
+// e2ePKI is a fresh e2e CA, as the ConfigMap the conductor and evals trust
+// (conductor.extraCaCertsConfigMap), and the redirector's certificate from
+// it for both its names, as a TLS Secret. The keys live only in the
+// cluster; the CA's is dropped.
+func e2ePKI() ([]byte, error) {
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	ca := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "luma e2e CA"},
+		NotBefore:             now.Add(-time.Hour),
+		NotAfter:              now.Add(7 * 24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, ca, ca, &caKey.PublicKey, caKey)
+	if err != nil {
+		return nil, err
+	}
+	caCert, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		return nil, err
+	}
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	leaf := &x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		Subject:      pkix.Name{CommonName: publicHost},
+		DNSNames:     []string{publicHost, apiHost},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(7 * 24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leaf, caCert, &leafKey.PublicKey, caKey)
+	if err != nil {
+		return nil, err
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(leafKey)
+	if err != nil {
+		return nil, err
+	}
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
+	var b bytes.Buffer
+	cm, err := configMapYAML(caConfigMap, "ca.crt", string(caPEM))
+	if err != nil {
+		return nil, err
+	}
+	b.Write(cm)
+	fmt.Fprintf(&b, "---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: %s\ntype: kubernetes.io/tls\ndata:\n  tls.crt: %s\n  tls.key: %s\n", redirectorTLS,
+		base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER})),
+		base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})))
+	return b.Bytes(), nil
 }
 
 // siteSecrets is what a site creates before the chart (charts/luma
@@ -528,7 +672,7 @@ func (h *harness) saveDiagnostics(ctx context.Context, label string) string {
 		{"describe", "pods"},
 		{"logs", "-l", "app.kubernetes.io/instance=" + release, "--all-containers", "--prefix", "--tail=300"},
 		{"logs", "-l", "app.kubernetes.io/instance=" + release, "--all-containers", "--prefix", "--previous", "--tail=100"},
-		{"logs", "-l", "app.kubernetes.io/name in (postgres,dex,fakeanthropic)", "--all-containers", "--prefix", "--tail=200"},
+		{"logs", "-l", "app.kubernetes.io/name in (postgres,dex,fakeanthropic,redirector)", "--all-containers", "--prefix", "--tail=200"},
 		{"get", "events", "--all-namespaces", "--sort-by=.lastTimestamp"},
 	} {
 		out, err := h.kubectl(ctx, args...)
