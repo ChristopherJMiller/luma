@@ -109,6 +109,7 @@ type reply struct {
 	usage                 Usage
 	webSearches           int // > 0 when a server tool ran
 	transformations       *[]map[string]any
+	hold                  time.Duration // Step.HoldMs
 }
 
 func thinking(sig string) block {
@@ -210,6 +211,9 @@ func (r *reply) writeSSE(ctx context.Context, w http.ResponseWriter, delay time.
 	if !s.event("ping", map[string]any{"type": "ping"}) {
 		return
 	}
+	if !s.pause(r.hold) {
+		return
+	}
 	for i, b := range r.blocks {
 		if !s.event("content_block_start", struct {
 			Type         string `json:"type"`
@@ -273,20 +277,30 @@ type sseWriter struct {
 // event writes and flushes one event, after the delay unless it is the
 // first. It reports whether the stream should go on.
 func (s *sseWriter) event(name string, payload any) bool {
-	if s.n > 0 && s.delay > 0 {
-		t := time.NewTimer(s.delay)
-		select {
-		case <-s.ctx.Done():
-			t.Stop()
-			return false
-		case <-t.C:
-		}
+	if s.n > 0 && !s.pause(s.delay) {
+		return false
 	}
 	s.n++
 	if _, err := fmt.Fprintf(s.w, "event: %s\ndata: %s\n\n", name, marshal(payload)); err != nil {
 		return false
 	}
 	return s.rc.Flush() == nil
+}
+
+// pause waits d, unless the request ends first; it reports whether the
+// stream should go on.
+func (s *sseWriter) pause(d time.Duration) bool {
+	if d <= 0 {
+		return true
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-s.ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
 }
 
 // marshal encodes v as compact JSON without HTML escaping, as the API does.

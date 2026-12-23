@@ -1,11 +1,13 @@
 package fakeanthropic_test
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -18,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ChristopherJMiller/luma/test/fakeanthropic"
 )
@@ -1461,5 +1464,53 @@ func TestConcurrentRequests(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("replies %v, want %v", got, want)
+	}
+}
+
+// TestHoldStep: a step's hold_ms keeps the stream open after message_start
+// and ping, as a long generation does (Task 28b restarts pods mid-turn).
+func TestHoldStep(t *testing.T) {
+	const hold = 400 * time.Millisecond
+	_, base := start(t, fakeanthropic.Options{Scripts: map[string][]fakeanthropic.Step{"slow": {{Text: "Finally.", HoldMs: int(hold / time.Millisecond)}}}})
+	req, err := http.NewRequest(http.MethodPost, base+"/v1/messages?beta=true", strings.NewReader(mustJSON(t, baseReq(userText("[[fake:slow]] go")))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("content-type", "application/json")
+	sent := time.Now()
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	rd := bufio.NewReader(resp.Body)
+	var events []string
+	var startedAt, blockAt time.Duration
+	for {
+		line, err := rd.ReadString('\n')
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name, ok := strings.CutPrefix(strings.TrimSpace(line), "event: "); ok {
+			events = append(events, name)
+			switch {
+			case name == "message_start":
+				startedAt = time.Since(sent)
+			case name == "content_block_start" && blockAt == 0:
+				blockAt = time.Since(sent)
+			}
+		}
+	}
+	if startedAt >= hold/2 {
+		t.Errorf("message_start came after %s, want at once", startedAt)
+	}
+	if blockAt-startedAt < hold {
+		t.Errorf("the first block came %s after message_start, want at least %s", blockAt-startedAt, hold)
+	}
+	if events[len(events)-1] != "message_stop" {
+		t.Errorf("events %v do not end in message_stop", events)
 	}
 }

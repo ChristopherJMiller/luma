@@ -328,7 +328,7 @@ func (s *Server) step(msgs []apiMessage) (Step, error) {
 // build renders a step as a reply. sig is the HMAC of this request's
 // prefix, carried by the thinking block.
 func (s *Server) build(seq int, req *request, st Step, sig string, hdr http.Header) *reply {
-	rep := &reply{id: fmt.Sprintf("msg_fake_%d", seq), model: req.model, usage: s.o.DefaultUsage}
+	rep := &reply{id: fmt.Sprintf("msg_fake_%d", seq), model: req.model, usage: s.o.DefaultUsage, hold: time.Duration(st.HoldMs) * time.Millisecond}
 	if st.Usage != nil {
 		rep.usage = *st.Usage
 	}

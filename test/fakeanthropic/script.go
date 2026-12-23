@@ -36,6 +36,10 @@ type Step struct {
 	ErrorType    string `json:"error_type,omitempty"`
 	ErrorMessage string `json:"error_message,omitempty"`
 	RetryAfter   string `json:"retry_after,omitempty"`
+	// HoldMs keeps a streamed reply open this long after message_start and
+	// ping, before its first block, as a long generation does: the e2e
+	// suite restarts pods while a turn is held (Task 28b).
+	HoldMs int `json:"hold_ms,omitempty"`
 }
 
 // ToolUse is one scripted client tool call.

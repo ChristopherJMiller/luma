@@ -94,6 +94,7 @@ fields are an error. Every field is optional:
 | `usage` (`Usage`) | replaces `DefaultUsage` |
 | `input_transformations` | sent as the message's `input_transformations` |
 | `status`, `error_type`, `error_message`, `retry_after` | any status but 0 or 200 makes the reply an error `{"type":"error","error":{type,message},"request_id"}`, with a `retry-after` header if given. Defaults: 400 `invalid_request_error`, 401 `authentication_error`, 402 `billing_error`, 403 `permission_error`, 404 `not_found_error`, 413 `request_too_large`, 429 `rate_limit_error` ("Rate limit exceeded"), 500 `api_error`, 529 `overloaded_error` ("Overloaded"). |
+| `hold_ms` (`HoldMs`) | a streamed reply stays open this long after `message_start` and `ping`, before its first block, as a long generation does. The e2e suite restarts pods while a turn is held. |
 
 ## Replies
 
