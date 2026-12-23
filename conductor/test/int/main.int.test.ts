@@ -170,6 +170,16 @@ describe('conductor main', { timeout: 120_000 }, () => {
     expect(written).toEqual([])
   })
 
+  it('a turn.send right behind its host.open runs, as Core sends a first turn (found by e2e, Task 28a)', async () => {
+    const r = await startConductor({ first: [{ text: 'First turn answered.' }] })
+    const session = newId()
+    r.core.send({ type: 'host.open', session_id: session, spec: specFor({ root: newId(), session }) })
+    const turnId = sendTurn(r.core, session, 'Hello [[fake:first]]')
+    await waitFor(() => eventsOf(r.core, turnId).some((e) => e.type === 'turn_result'), 60_000, 'turn_result')
+    expect(eventsOf(r.core, turnId).at(-1)).toMatchObject({ type: 'turn_result', content: expect.arrayContaining([{ type: 'text', text: 'First turn answered.' }]) })
+    expect(r.logs.withMsg('turn.send dropped: no ready host')).toEqual([])
+  })
+
   it('link loss kills every CLI within 5 s (P2)', async () => {
     const r = await startConductor({ idle: [{ text: 'Ready.' }], busy: [{ tool_uses: [{ name: 'mcp__luma__remember', input: { fact: 'A synthetic fact.' } }] }, { text: 'Done.' }] })
     const a = await openHost(r.core)

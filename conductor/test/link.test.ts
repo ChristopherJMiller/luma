@@ -284,6 +284,56 @@ describe('CoreLink', () => {
     expect(pool.calls).toEqual([['closeAll', 'link_lost']])
   })
 
+  it('a turn.send during its host open waits for the open (e2e: Core sends host.open, then turn.send at once)', async () => {
+    let opened = (): void => undefined
+    const host = { state: 'starting' as 'starting' | 'ready', send: (t: unknown) => void sent.push(t), interrupt: async () => void sent.push('interrupt') }
+    const sent: unknown[] = []
+    const { core } = await setup({
+      pool: {
+        ensure: () =>
+          new Promise<void>((resolve) => {
+            opened = () => {
+              host.state = 'ready'
+              resolve()
+            }
+          }),
+        get: () => host,
+      },
+    })
+    const open = JSON.parse(readFileSync(join(FIXTURES, 'host-open.json'), 'utf8')) as Extract<LinkFrame, { type: 'host.open' }>
+    const id = open.session_id
+    core.send(open)
+    core.send({ type: 'turn.send', session_id: id, turn_id: 'turn_1', content: [{ type: 'text', text: 'hi' }], untrusted: false })
+    core.send({ type: 'turn.interrupt', session_id: id })
+    await new Promise((r) => setTimeout(r, 200))
+    expect(sent).toEqual([])
+    opened()
+    await waitFor(() => sent.length === 2, 5_000, 'the turn and the interrupt')
+    expect(sent).toEqual([{ turnId: 'turn_1', content: [{ type: 'text', text: 'hi' }], untrusted: false }, 'interrupt'])
+  })
+
+  it('a turn.send behind an open that fails is dropped', async () => {
+    let failed = (): void => undefined
+    const { core, logs, pool } = await setup({
+      pool: {
+        ensure: () =>
+          new Promise<void>((_, reject) => {
+            failed = () => reject(new Error('mcp never connected'))
+          }),
+        get: () => undefined,
+      },
+    })
+    const open = JSON.parse(readFileSync(join(FIXTURES, 'host-open.json'), 'utf8')) as Extract<LinkFrame, { type: 'host.open' }>
+    core.send(open)
+    core.send({ type: 'turn.send', session_id: open.session_id, turn_id: 'turn_1', content: [{ type: 'text', text: 'hi' }], untrusted: false })
+    await new Promise((r) => setTimeout(r, 100))
+    expect(logs.withMsg('turn.send dropped: no ready host')).toEqual([])
+    failed()
+    await waitFor(() => logs.withMsg('turn.send dropped: no ready host').length === 1, 5_000, 'the drop')
+    expect(logs.withMsg('host open failed')).toHaveLength(1)
+    expect(pool.calls.filter((c) => c[0] === 'send')).toEqual([])
+  })
+
   it('a turn.send with no ready host is dropped, logged by ids only', async () => {
     const { core, logs } = await setup({ pool: { get: () => undefined } })
     core.send({ type: 'turn.send', session_id: 'ses_gone', turn_id: 'turn_1', content: [{ type: 'text', text: 'zq-secret-words' }], untrusted: false })

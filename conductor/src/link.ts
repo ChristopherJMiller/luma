@@ -56,6 +56,8 @@ export class CoreLink implements CoreRpc {
   private pingTimer: unknown = null
   private rpcSeq = 0
   private readonly pending = new Map<string, Pending>()
+  /** Each session's host.open still in flight: its turn.send and turn.interrupt wait for it. */
+  private readonly opening = new Map<string, Promise<void>>()
   private readonly clock: Clock
 
   constructor(
@@ -193,6 +195,13 @@ export class CoreLink implements CoreRpc {
     }, PING_TIMEOUT_MS)
   }
 
+  /** Runs fn now, or once the session's host.open in flight has settled (frames keep their order). */
+  private afterOpen(sessionId: string, fn: () => void): void {
+    const p = this.opening.get(sessionId)
+    if (p === undefined) fn()
+    else void p.then(fn)
+  }
+
   private receive(data: WebSocket.RawData, isBinary: boolean): void {
     if (isBinary) {
       this.h.log.warn('binary frame from core dropped')
@@ -207,31 +216,48 @@ export class CoreLink implements CoreRpc {
     }
     const { pool, log } = this.h
     switch (f.type) {
-      case 'host.open':
-        pool.ensure(f.spec).catch((e: unknown) => {
-          if (e instanceof CapacityError) this.send({ type: 'host.state', session_id: f.session_id, state: 'closed', reason: 'capacity' })
-          else log.warn({ session_id: f.session_id }, 'host open failed')
+      case 'host.open': {
+        const id = f.session_id
+        const p = pool.ensure(f.spec).then(
+          () => undefined,
+          (e: unknown) => {
+            if (e instanceof CapacityError) this.send({ type: 'host.state', session_id: id, state: 'closed', reason: 'capacity' })
+            else log.warn({ session_id: id }, 'host open failed')
+          },
+        )
+        this.opening.set(id, p)
+        void p.finally(() => {
+          if (this.opening.get(id) === p) this.opening.delete(id)
         })
         return
+      }
       case 'turn.send': {
-        // The idle-eviction race (Task 10): a turn.send for a session with no open host is dropped, never answered.
-        const h = pool.get(f.session_id)
-        if (h === undefined || h.state !== 'ready') {
-          log.warn({ session_id: f.session_id, turn_id: f.turn_id }, 'turn.send dropped: no ready host')
-          return
-        }
-        try {
-          h.send({ turnId: f.turn_id, content: toParams(f.content), untrusted: f.untrusted })
-        } catch {
-          log.warn({ session_id: f.session_id, turn_id: f.turn_id }, 'turn.send dropped: the host refused it')
-        }
+        // Core sends a session's first turn.send right behind its host.open
+        // (Task 10's lazy open): the turn waits for that open, then goes to the
+        // host if it is ready. The idle-eviction race (Task 10): a turn.send for
+        // a session with no open host is dropped, never answered.
+        this.afterOpen(f.session_id, () => {
+          const h = pool.get(f.session_id)
+          if (h === undefined || h.state !== 'ready') {
+            log.warn({ session_id: f.session_id, turn_id: f.turn_id }, 'turn.send dropped: no ready host')
+            return
+          }
+          try {
+            h.send({ turnId: f.turn_id, content: toParams(f.content), untrusted: f.untrusted })
+          } catch {
+            log.warn({ session_id: f.session_id, turn_id: f.turn_id }, 'turn.send dropped: the host refused it')
+          }
+        })
         return
       }
       case 'turn.interrupt':
-        pool
-          .get(f.session_id)
-          ?.interrupt()
-          .catch(() => log.warn({ session_id: f.session_id }, 'interrupt failed'))
+        // Behind an open in flight, as its turn.send is: never before it.
+        this.afterOpen(f.session_id, () => {
+          pool
+            .get(f.session_id)
+            ?.interrupt()
+            .catch(() => log.warn({ session_id: f.session_id }, 'interrupt failed'))
+        })
         return
       case 'host.close':
         pool.close(f.session_id, f.reason).catch(() => log.warn({ session_id: f.session_id }, 'host close failed'))

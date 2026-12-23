@@ -2194,6 +2194,7 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
   - **`closeAll`** retires every host at once, opening ones included, and only then waits for the openings. Before, it waited for the openings first, which could hold P2's kill behind an opening host's 20 s MCP wait.
   - **Dropped frames:**
     - A `turn.send` for a host that is not ready, or that refuses it, is dropped and logged by ids only. This is Task 10's idle-eviction race, and Core's turn backstop answers it.
+    - **Found by e2e (Task 28a), fixed 2026-12-23:** Core opens a host lazily and sends the turn's `turn.send` right behind `host.open`, without waiting for `ready`. The link dropped it, because the host was still `starting`, and the session's first turn hung until Core's 15-minute cap. The link now keeps each `host.open` in flight and runs a `turn.send` or `turn.interrupt` for that session once the open settles, in frame order. After a failed open the turn is dropped as before. Unit tests cover the wait and the failed open, and the int test `a turn.send right behind its host.open runs` drives a real CLI. Core's tests use a fake conductor, and the old int tests waited for `ready` first, so neither saw it.
     - A `host.open` that fails for any reason but capacity is only logged, because the host has already reported `closed{error}`.
   - **rpcs:**
     - rpc ids are `rpc_<n>`, counted per link.
