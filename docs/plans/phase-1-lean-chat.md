@@ -3208,11 +3208,11 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
     - camera attach;
     - PDF attach;
     - airplane mode, then back: it reconnects.
-- [ ] **Step 4: Verify.**
+- [x] **Step 4: Verify.**
   - Run `nix develop -c actionlint && nix develop -c make lint test`. Expected: PASS.
   - Push main (Chris), then tag `v0.1.0-rc.1` when `ci-ok` is green.
   - Confirm `helm search repo luma --devel` finds the chart, and that `gh attestation verify` passes for all three digests.
-- [ ] **Step 5: Commit.** `git add .github/workflows/ci.yml docs/releasing.md docs/operations.md && git commit -m "ci: publish three images and the digest-pinned chart; release and operations docs"`
+- [x] **Step 5: Commit.** `git add .github/workflows/ci.yml docs/releasing.md docs/operations.md && git commit -m "ci: publish three images and the digest-pinned chart; release and operations docs"`
 
 **Built 2026-12-23 (Steps 1–3):**
 - **The jobs are patchbay's shape, with three images.** Each image has its own metadata, build-push and attestation steps, and "already published?" checks all three. The digests are job outputs.
@@ -3229,9 +3229,21 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
 
 ### Stage 1E gate
 
-- [ ] `ci-ok` is green on the tagged commit, with `check`, `gateway-spike`, `sdk-spike`, `image` and `e2e`.
-- [ ] `v0.1.0-rc.1` is published with attestations.
-- [ ] Hand the deploy plan its P4.
+- [x] `ci-ok` is green on the tagged commit, with `check`, `gateway-spike`, `sdk-spike`, `image` and `e2e`.
+- [x] `v0.1.0-rc.1` is published with attestations.
+- [x] Hand the deploy plan its P4.
+
+**Passed 2026-12-23.**
+- **The commit:** Task 29 is `114cea1`. Its main run, 51226826746, was green and published `sha-114cea1`.
+- **The tag:** `v0.1.0-rc.1` (annotated) points at `114cea1`. Run 51229152732 attempt 1 failed in e2e, on the probe output race noted under Task 29. That race was fixed in `b7ed4e6`. Attempt 2 re-ran the failed jobs: every job, `ci-ok`, `publish` and `release` passed.
+- **The release:** GitHub pre-release `v0.1.0-rc.1`, with `luma-0.1.0-rc.1.tgz` attached. The Helm index is on Pages at https://christopherjmiller.github.io/luma.
+- **Checked from outside, the same day:**
+  - `helm search repo luma --devel` lists 0.1.0-rc.1, with chart and app version 0.1.0-rc.1. Plain `search` hides the pre-release.
+  - Each digest in the pulled chart's `values.yaml` equals its image's `0.1.0-rc.1` tag: core `sha256:693b4342…`, conductor `sha256:72d672e0…`, smokescreen `sha256:bd3aa2b1…`.
+  - `gh attestation verify` passes for all three: SLSA v1 provenance, signed from `refs/tags/v0.1.0-rc.1` at `114cea1`.
+  - The images pull without credentials, on amd64 and arm64.
+  - A pre-release moves no `0.1` tag.
+- **P4** is recorded as met in luma-homeops `f64e5acf`.
 
 ---
 
