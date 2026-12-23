@@ -51,10 +51,13 @@ cluster wiring and the phase status:
 - **This repo is public.** No secrets and no real family data. Evals use
   synthetic fixtures only.
 - Builds and CI run inside the Nix flake: `nix develop -c make …`.
-- Releases follow patchbay's pattern:
-  - images `ghcr.io/christopherjmiller/luma-*:sha-<commit>`;
-  - the chart is pinned to image digests;
+- Releases follow patchbay's pattern (`docs/releasing.md`):
+  - images `ghcr.io/christopherjmiller/luma-{core,conductor,smokescreen}`,
+    `sha-<7>` from main and `<version>` from a `v*` tag, each attested;
+  - the chart, pinned to the three digests, from
+    `helm repo add luma https://christopherjmiller.github.io/luma`;
   - a `ci-ok` aggregate check gates merges.
+- Running an install: `docs/operations.md`.
 - Branding: "Luma, powered by Claude". Agent SDK use falls under
   Anthropic's Commercial Terms, with API keys only.
 

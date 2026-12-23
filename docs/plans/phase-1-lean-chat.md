@@ -3178,7 +3178,7 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
   - **On a push to main:** `luma-{core,conductor,smokescreen}:sha-<7>` and `main`.
   - **On a `v*` tag:** `<version>` and `<major>.<minor>`, then the chart packaged with **all three digests** written into `values.yaml`, a GitHub release, and the Helm index on `gh-pages`.
 
-- [ ] **Step 1: Copy patchbay's publish and release jobs**, extended to three images:
+- [x] **Step 1: Copy patchbay's publish and release jobs**, extended to three images:
   - "already published?" reuse; SBOM, provenance and attestations;
   - the `helm template` check that the packaged chart runs each `<image>:<version>@<digest>`.
 
@@ -3186,12 +3186,12 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
   - `if: github.event_name == 'push'` (main or `v*` tags), `needs: [ci-ok]`, **`environment: release`** (a protected environment limited to `main` and `v*`);
   - only these jobs hold `packages: write`, `id-token: write` and `attestations: write`;
   - **neither job is in `ci-ok`'s `needs`.**
-- [ ] **Step 2: Write `docs/releasing.md`.** It covers the jobs table, the ruleset, Renovate policy, and the **eval-gate procedure for `agent-sdk` bumps**:
+- [x] **Step 2: Write `docs/releasing.md`.** It covers the jobs table, the ruleset, Renovate policy, and the **eval-gate procedure for `agent-sdk` bumps**:
   1. merge on green `ci-ok`;
   2. tag `vX.Y.Z-rc.N`;
   3. luma-homeops renders the rc's gate Job (`helm template … --set evals.gateJob.render=true --show-only templates/evals-gate-job.yaml`) and runs it. It uses the rc's own conductor and gateway images against live Core;
   4. bump `targetRevision` only when it passes.
-- [ ] **Step 3: Write `docs/operations.md`:**
+- [x] **Step 3: Write `docs/operations.md`:**
   - **Operating Luma:**
     - maintenance-mode commands (`kubectl exec … /luma-core maintenance on|off|status`);
     - the `shed` and `enabled` values;
@@ -3213,6 +3213,18 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
   - Push main (Chris), then tag `v0.1.0-rc.1` when `ci-ok` is green.
   - Confirm `helm search repo luma --devel` finds the chart, and that `gh attestation verify` passes for all three digests.
 - [ ] **Step 5: Commit.** `git add .github/workflows/ci.yml docs/releasing.md docs/operations.md && git commit -m "ci: publish three images and the digest-pinned chart; release and operations docs"`
+
+**Built 2026-12-23 (Steps 1–3):**
+- **The jobs are patchbay's shape, with three images.** Each image has its own metadata, build-push and attestation steps, and "already published?" checks all three. The digests are job outputs.
+- **The packaged-chart check is a script,** `hack/check-release-images.sh`, not an inline `helm template | grep`.
+  - It renders the package twice: with `ci/minimal-values.yaml`, and with the evals CronJobs, the gate Job and the reconcile switched on. It fails unless every Luma image named is one of the three `<image>:<version>@<digest>` pins, and each pin appears.
+  - Tried by hand on a locally packaged chart: with all three digests set it passed (core 3 times, conductor 4, smokescreen 1). With the smokescreen digest emptied it failed, naming the unpinned reference and the missing pin.
+- **`make ldflags`** prints the build's `-ldflags`, so the publish job stamps Core with `main` or the tag version, the commit and the commit time, as `make build` does.
+- **Only Core takes `LDFLAGS`.** The conductor and smokescreen targets have no version stamp.
+- **The conductor image's licence label is `Apache-2.0 AND LicenseRef-Anthropic-Commercial-Terms`.** It carries the Agent SDK and the CLI, which are Anthropic's, under its Commercial Terms (code.claude.com legal-and-compliance: the binary is not modified, and is installed and run as published).
+- **The tags are written out in each metadata step,** not shared through a YAML anchor.
+- **Action pins are patchbay's.** Each was checked against its upstream tag with `git ls-remote` on 2026-12-23, and each is that action's newest release. The install-nix pin stays at luma's v31.11.2, the one the other jobs use.
+- **GitHub setup the jobs need, done at push time:** the `release` environment (deployment policy: branch `main`, tags `v*`), an orphan `gh-pages` branch holding an empty index, and Pages served from `gh-pages` at `/`.
 
 ### Stage 1E gate
 

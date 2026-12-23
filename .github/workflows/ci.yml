@@ -273,3 +273,302 @@ jobs:
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$RESULTS"
           jq -e 'all(.[]; .result == "success")' <<<"$RESULTS" >/dev/null
+
+  # Task 29: a push to main (`sha-<7>`, `main`) or a v* tag (`<version>`,
+  # `<major>.<minor>`) only, after ci-ok: the one job that may push to
+  # ghcr.io, from the protected `release` environment (main and v* only).
+  # The three images, core, conductor and smokescreen, get the same tags
+  # and each its own attestation. Each primary tag (`sha-<7>` on main,
+  # `<version>` on a tag) is written once per image: a re-run finds it and
+  # reuses its digest rather than push another build under the same name.
+  # The digests go to release, which pins the chart to them. Never in
+  # ci-ok's needs.
+  publish:
+    name: publish (ghcr.io)
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    needs: [ci-ok]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io
+      id-token: write # sign the build provenance (Sigstore, keyless)
+      attestations: write
+    outputs:
+      core-digest: ${{ steps.digest.outputs.core }}
+      conductor-digest: ${{ steps.digest.outputs.conductor }}
+      smokescreen-digest: ${{ steps.digest.outputs.smokescreen }}
+    env:
+      CORE_IMAGE: ghcr.io/christopherjmiller/luma-core
+      CONDUCTOR_IMAGE: ghcr.io/christopherjmiller/luma-conductor
+      SMOKESCREEN_IMAGE: ghcr.io/christopherjmiller/luma-smokescreen
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Every builder stage runs on the runner's platform and
+      # cross-compiles (as in the image job), so arm64 needs no QEMU.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The primary tag, and the version stamp `make build` uses, with the
+      # commit time as its date, so two builds of one commit stamp the same
+      # binary.
+      - name: Primary tag
+        id: primary
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          if [[ "$REF_TYPE" == tag ]]; then
+            v="${GITHUB_REF_NAME#v}"
+            if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::tag $GITHUB_REF_NAME is not v<semver>"
+              exit 1
+            fi
+            echo "tag=$v" >> "$GITHUB_OUTPUT"
+          else
+            v=main
+            echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          fi
+          echo "ldflags=$(make -s ldflags VERSION="$v")" >> "$GITHUB_OUTPUT"
+
+      - name: Already published?
+        id: existing
+        env:
+          TAG: ${{ steps.primary.outputs.tag }}
+        run: |
+          for pair in "core=${CORE_IMAGE}" "conductor=${CONDUCTOR_IMAGE}" "smokescreen=${SMOKESCREEN_IMAGE}"; do
+            key="${pair%%=*}" image="${pair#*=}"
+            if manifest=$(docker buildx imagetools inspect "${image}:${TAG}" --format '{{json .Manifest}}' 2>/dev/null); then
+              digest=$(jq -r .digest <<<"$manifest")
+              echo "::notice::${image}:${TAG} is already published (${digest}): not pushed again"
+              echo "${key}=$digest" >> "$GITHUB_OUTPUT"
+            fi
+          done
+
+      # sha-<7> is what deployments of main pin (with the digest), and only
+      # main's build carries it; main moves.
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        id: core-meta
+        with:
+          images: ${{ env.CORE_IMAGE }}
+          tags: |
+            type=sha,prefix=sha-,format=short,enable=${{ github.ref_type != 'tag' }}
+            type=raw,value=main,enable=${{ github.ref == 'refs/heads/main' }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          labels: |
+            org.opencontainers.image.title=luma-core
+            org.opencontainers.image.description=Luma Core: sessions, sign-in, memory and the cost ledger, serving the PWA
+            org.opencontainers.image.licenses=Apache-2.0
+
+      # The conductor carries the Claude Agent SDK and the Claude Code CLI,
+      # which are Anthropic's, under its Commercial Terms, not Apache-2.0.
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        id: conductor-meta
+        with:
+          images: ${{ env.CONDUCTOR_IMAGE }}
+          tags: |
+            type=sha,prefix=sha-,format=short,enable=${{ github.ref_type != 'tag' }}
+            type=raw,value=main,enable=${{ github.ref == 'refs/heads/main' }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          labels: |
+            org.opencontainers.image.title=luma-conductor
+            org.opencontainers.image.description=Luma conductor: hosts the Claude Agent SDK and the Claude Code CLI (Anthropic's, under its Commercial Terms)
+            org.opencontainers.image.licenses=Apache-2.0 AND LicenseRef-Anthropic-Commercial-Terms
+
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        id: smokescreen-meta
+        with:
+          images: ${{ env.SMOKESCREEN_IMAGE }}
+          tags: |
+            type=sha,prefix=sha-,format=short,enable=${{ github.ref_type != 'tag' }}
+            type=raw,value=main,enable=${{ github.ref == 'refs/heads/main' }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          labels: |
+            org.opencontainers.image.title=luma-smokescreen
+            org.opencontainers.image.description=stripe/smokescreen, built from source: Luma's egress proxy for WebFetch
+            org.opencontainers.image.licenses=MIT
+
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: core-build
+        if: steps.existing.outputs.core == ''
+        with:
+          context: .
+          target: core
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.core-meta.outputs.tags }}
+          labels: ${{ steps.core-meta.outputs.labels }}
+          build-args: |
+            LDFLAGS=${{ steps.primary.outputs.ldflags }}
+          provenance: mode=max
+          sbom: true
+
+      # Verify with: gh attestation verify oci://<image>@<digest> --repo ChristopherJMiller/luma
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: steps.existing.outputs.core == ''
+        with:
+          subject-name: ${{ env.CORE_IMAGE }}
+          subject-digest: ${{ steps.core-build.outputs.digest }}
+          push-to-registry: true
+
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: conductor-build
+        if: steps.existing.outputs.conductor == ''
+        with:
+          context: .
+          target: conductor
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.conductor-meta.outputs.tags }}
+          labels: ${{ steps.conductor-meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: steps.existing.outputs.conductor == ''
+        with:
+          subject-name: ${{ env.CONDUCTOR_IMAGE }}
+          subject-digest: ${{ steps.conductor-build.outputs.digest }}
+          push-to-registry: true
+
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: smokescreen-build
+        if: steps.existing.outputs.smokescreen == ''
+        with:
+          context: .
+          target: smokescreen
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.smokescreen-meta.outputs.tags }}
+          labels: ${{ steps.smokescreen-meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: steps.existing.outputs.smokescreen == ''
+        with:
+          subject-name: ${{ env.SMOKESCREEN_IMAGE }}
+          subject-digest: ${{ steps.smokescreen-build.outputs.digest }}
+          push-to-registry: true
+
+      - name: Published
+        id: digest
+        env:
+          CORE: ${{ steps.existing.outputs.core || steps.core-build.outputs.digest }}
+          CONDUCTOR: ${{ steps.existing.outputs.conductor || steps.conductor-build.outputs.digest }}
+          SMOKESCREEN: ${{ steps.existing.outputs.smokescreen || steps.smokescreen-build.outputs.digest }}
+          PRIMARY: ${{ steps.primary.outputs.tag }}
+        run: |
+          for d in "$CORE" "$CONDUCTOR" "$SMOKESCREEN"; do
+            if ! [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::no image digest (got '$CORE', '$CONDUCTOR' and '$SMOKESCREEN')"
+              exit 1
+            fi
+          done
+          {
+            echo "core=$CORE"
+            echo "conductor=$CONDUCTOR"
+            echo "smokescreen=$SMOKESCREEN"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Published"
+            echo
+            echo "Pin: \`${CORE_IMAGE}:${PRIMARY}@${CORE}\`"
+            echo
+            echo "Pin: \`${CONDUCTOR_IMAGE}:${PRIMARY}@${CONDUCTOR}\`"
+            echo
+            echo "Pin: \`${SMOKESCREEN_IMAGE}:${PRIMARY}@${SMOKESCREEN}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # A v* tag: the chart (version and appVersion = the tag, all three images
+  # pinned by the digests publish pushed) as a GitHub release asset, and the
+  # Helm repository index on gh-pages, served at
+  # https://christopherjmiller.github.io/luma. chart-releaser's layout, in
+  # four commands, because the app and the chart share one version.
+  release:
+    name: release (chart + GitHub release)
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: write # the GitHub release and the gh-pages index
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Only this checkout keeps its credentials: the index is pushed from it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: gh-pages
+          path: .pages
+
+      - uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31.11.2
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.nix', 'flake.lock') }}
+          save: false
+
+      # The released chart runs exactly the images publish pushed for this
+      # tag: tag and digest, never the tag alone, everywhere it names one.
+      - name: Package the chart
+        env:
+          CORE: ${{ needs.publish.outputs.core-digest }}
+          CONDUCTOR: ${{ needs.publish.outputs.conductor-digest }}
+          SMOKESCREEN: ${{ needs.publish.outputs.smokescreen-digest }}
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag $GITHUB_REF_NAME is not v<semver>"
+            exit 1
+          fi
+          for d in "$CORE" "$CONDUCTOR" "$SMOKESCREEN"; do
+            if ! [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::publish gave no image digest (got '$CORE', '$CONDUCTOR' and '$SMOKESCREEN')"
+              exit 1
+            fi
+          done
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          nix develop -c yq -i \
+            '.core.image.digest = strenv(CORE) | .conductor.image.digest = strenv(CONDUCTOR) | .egress.web.image.digest = strenv(SMOKESCREEN)' \
+            charts/luma/values.yaml
+          nix develop -c helm package charts/luma --version "$v" --app-version "$v" -d dist
+          nix develop -c hack/check-release-images.sh "dist/luma-${v}.tgz" "$v" "$CORE" "$CONDUCTOR" "$SMOKESCREEN"
+
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=()
+          [[ "$VERSION" == *-* ]] && pre=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" "dist/luma-${VERSION}.tgz" \
+            --verify-tag --generate-notes --title "Luma ${VERSION}" "${pre[@]}"
+
+      - name: Helm repository index (gh-pages)
+        run: |
+          nix develop -c helm repo index dist \
+            --url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}" \
+            --merge .pages/index.yaml
+          cp dist/index.yaml .pages/index.yaml
+          cd .pages
+          git add index.yaml
+          git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "Luma ${VERSION}"
+          git push origin HEAD:gh-pages

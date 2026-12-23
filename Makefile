@@ -114,6 +114,10 @@ vulncheck: ## Known vulnerabilities in code Luma calls (govulncheck), and in the
 build: ## Build every Go package, version-stamped.
 	go build -ldflags '$(LDFLAGS)' ./...
 
+.PHONY: ldflags
+ldflags: ## Print the -ldflags the build stamps (CI's publish job passes VERSION).
+	@echo '$(LDFLAGS)'
+
 # Images (Task 25), loaded into the local docker as <name>:$(IMAGE_TAG), with
 # the same version stamp as `make build`.
 # DOCKER_BUILD_FLAGS adds flags to every build: --platform=linux/arm64, or
