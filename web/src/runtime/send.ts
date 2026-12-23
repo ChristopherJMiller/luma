@@ -2,6 +2,7 @@ import type { AppendMessage } from '@assistant-ui/react'
 import { type ClientEvent, decodeSendResult, type Message, type UserMessage } from '@luma/protocol'
 import { api, ApiError } from '@/app/api'
 import { attachmentIdsOf } from './attachments'
+import { newId } from './id'
 
 /** The waits before each retry of a send that may not have reached Core. */
 export const RETRY_DELAYS_MS = [1000, 2000, 4000] as const
@@ -34,7 +35,7 @@ export async function sendUserMessage(sessionId: string, text: string, attachmen
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((ok) => setTimeout(ok, ms)))
   const e: UserMessage = {
     type: 'user.message',
-    client_id: (deps.newId ?? (() => crypto.randomUUID()))(),
+    client_id: (deps.newId ?? newId)(),
     content: [{ type: 'text', text }],
     attachment_ids: [...attachmentIds],
   }

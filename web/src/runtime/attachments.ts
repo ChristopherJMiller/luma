@@ -2,6 +2,7 @@ import type { AttachmentAdapter, CompleteAttachment, PendingAttachment } from '@
 import { type Attachment as Stored, decodeAttachment, ERROR_COPY, MAX_ATTACHMENT_BYTES } from '@luma/protocol'
 import { api, ApiError, CLIENT_COPY, errorFrom } from '@/app/api'
 import { attachmentUrl } from './convert'
+import { newId } from './id'
 
 /** What Core takes (C1 `POST /v1/attachments`; S57 sniffs the bytes). */
 export const ACCEPT = 'image/*,application/pdf,text/plain,.md'
@@ -130,7 +131,7 @@ export interface AttachmentDeps {
 export function createLumaAttachments(deps: AttachmentDeps = {}): AttachmentAdapter {
   const upload = deps.upload ?? xhrUpload
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((ok) => setTimeout(ok, ms)))
-  const newId = deps.newId ?? (() => crypto.randomUUID())
+  const makeId = deps.newId ?? newId
   const limit = limiter(MAX_UPLOADS)
   const inflight = new Map<string, { ctrl: AbortController; removed: boolean }>()
   const mine = new Set<string>()
@@ -145,7 +146,7 @@ export function createLumaAttachments(deps: AttachmentDeps = {}): AttachmentAdap
   }
 
   async function* add({ file }: { file: File }): AsyncGenerator<PendingAttachment, void> {
-    const id = newId()
+    const id = makeId()
     const base = { id, type: kindOf(file.type), name: file.name, ...(file.type !== '' ? { contentType: file.type } : {}), file }
     const refused = (message: string): PendingAttachment => ({ ...base, status: { type: 'incomplete', reason: 'error', message } })
     if (file.size > MAX_ATTACHMENT_BYTES) {

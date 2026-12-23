@@ -2469,6 +2469,7 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
   export function useLumaThread(rootId: string): AssistantRuntime
   ```
 - `onNew` POSTs a `user.message` with a `crypto.randomUUID()` `client_id`, and **a retried POST reuses it**. It sends `attachment_ids: []` here; Task 23 fills it (S15). `onCancel` sends `user.interrupt`.
+  - **Found by e2e (Task 28a), fixed 2026-12-23:** `crypto.randomUUID` exists only in a secure context. A plain-http page on any host but localhost, such as the e2e cluster's `http://luma.e2e.test:30080`, is not one, so every send threw before reaching Core, and the composer showed "Something went wrong". Client ids, here and for attachments (Task 23), now come from `runtime/id.ts` `newId()`, a v4 UUID built from `crypto.getRandomValues`, which works everywhere. `web/test/id.test.ts` runs a send and an attachment with `crypto.randomUUID` absent.
 - `convert` maps a user message's `{type:"attachment", id, media_type, filename}` parts (C2, S15) to assistant-ui attachments: images as `image` parts (`/v1/attachments/<id>`), everything else as `file` parts named `filename`.
 - The "Reconnecting…" banner shows after 3 s in `reconnecting`. Errors render C3 copy.
 
