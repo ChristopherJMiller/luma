@@ -681,10 +681,40 @@ func probe(t *testing.T, name string, o probeOpts) string {
 	}
 	ctx, cancel := context.WithTimeout(h.ctx, 3*time.Minute)
 	defer cancel()
-	out, err := h.kubectl(ctx, "run", name+"-"+suffix, "--rm", "-i", "--quiet", "--restart=Never",
-		"--image="+curlImage, "--overrides="+string(overrides), "--pod-running-timeout=2m")
+	// Not `kubectl run --rm -i`: its attach can end before the last of a
+	// short-lived container's output arrives. On CI it once dropped a probe's
+	// final two sections, which smokescreen's log shows it had answered. So
+	// the pod runs to its end, and then its whole log is read.
+	pod := name + "-" + suffix
+	if _, err := h.kubectl(ctx, "run", pod, "--restart=Never", "--image="+curlImage, "--overrides="+string(overrides)); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		dctx, dcancel := context.WithTimeout(h.ctx, 30*time.Second)
+		defer dcancel()
+		if _, err := h.kubectl(dctx, "delete", "pod", pod, "--wait=false", "--ignore-not-found"); err != nil {
+			t.Logf("deleting probe pod %s: %v", pod, err)
+		}
+	}()
+	phase := ""
+	for phase != "Succeeded" && phase != "Failed" {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("probe pod %s is still %q after 3m", pod, phase)
+		case <-time.After(time.Second):
+		}
+		out, err := h.kubectl(ctx, "get", "pod", pod, "-o", "jsonpath={.status.phase}")
+		if err != nil {
+			t.Fatal(err)
+		}
+		phase = strings.TrimSpace(out)
+	}
+	out, err := h.kubectl(ctx, "logs", pod)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if phase == "Failed" {
+		t.Fatalf("probe pod %s exited non-zero:\n%s", pod, out)
 	}
 	return out
 }

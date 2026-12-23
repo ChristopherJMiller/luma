@@ -3224,6 +3224,7 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
 - **The conductor image's licence label is `Apache-2.0 AND LicenseRef-Anthropic-Commercial-Terms`.** It carries the Agent SDK and the CLI, which are Anthropic's, under its Commercial Terms (code.claude.com legal-and-compliance: the binary is not modified, and is installed and run as published).
 - **The tags are written out in each metadata step,** not shared through a YAML anchor.
 - **Action pins are patchbay's.** Each was checked against its upstream tag with `git ls-remote` on 2026-12-23, and each is that action's newest release. The install-nix pin stays at luma's v31.11.2, the one the other jobs use.
+- **Found by the rc tag's first CI run (2026-12-23), fixed in the e2e harness:** `TestEgressDeniesHomeAndOurDomains` got empty output for its last two probes (`[fc00::1]` and plain http). Smokescreen's log in the diagnostics shows it denied all six, so the denials happened and their output was lost. `kubectl run --rm -i` can end its attach before a short-lived container's last output arrives. `probe` now runs the pod to its end and reads its log. A fresh `make e2e` passed all 25 tests in 222 s with it. Because the tagged code was unchanged, the tag's failed jobs were re-run.
 - **GitHub setup the jobs need, done at push time:** the `release` environment (deployment policy: branch `main`, tags `v*`), an orphan `gh-pages` branch holding an empty index, and Pages served from `gh-pages` at `/`.
 
 ### Stage 1E gate

@@ -39,7 +39,9 @@ creates the Secrets a site would create, with obviously fake values
 every `*.e2e.test` name to 127.0.0.1 and refuses anything else. The tests that
 need to be inside the cluster use one-off curl pods: restricted, as uid
 65532, with no ServiceAccount token unless the test asks for one. Bearers
-reach them from the Secret, never on a command line.
+reach them from the Secret, never on a command line. A probe pod runs to its
+end, and then its log is read: `kubectl run --rm -i` can lose the tail of a
+short-lived container's output.
 
 ## Commands
 
