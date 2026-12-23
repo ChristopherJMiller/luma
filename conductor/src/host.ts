@@ -32,6 +32,23 @@ export interface HostDeps {
 /** `error`: Core gave up on a stuck turn (host.close, S48), or the CLI died. */
 export type CloseReason = 'idle' | 'evicted' | 'shutdown' | 'deleted' | 'link_lost' | 'maintenance' | 'error'
 
+/**
+ * The client error of a turn a close cuts short (C3), or null where none is
+ * owed: an idle or evicted host is never running, a deleted session has no
+ * reader, and after link loss or Core's own `error` close Core fails the
+ * turn itself.
+ */
+export function closeErrorCode(reason: CloseReason): 'conductor_restarted' | 'maintenance' | null {
+  switch (reason) {
+    case 'shutdown':
+      return 'conductor_restarted'
+    case 'maintenance':
+      return 'maintenance'
+    default:
+      return null
+  }
+}
+
 /** How long the MCP server may take to connect before the open fails (Spike S10). */
 const MCP_CONNECT_MS = 20_000
 /** A close under a running turn interrupts it and waits this long for its result. */
@@ -213,6 +230,9 @@ export class ConversationHost {
 
   /**
    * Ends a running turn by interrupt (it may still send its turn_result),
+   * after the error that says why when the conductor is going away
+   * (closeErrorCode): an interrupted turn's result carries no error, so
+   * Core would store the cut turn as complete. Then it
    * ends the input so the CLI exits cleanly and writes its cost-state, then
    * closes the query, waits for the host's store appends to settle (S39) and
    * removes the fresh session's local transcript (P18). A store-resumed
@@ -223,6 +243,8 @@ export class ConversationHost {
     const fast = reason === 'link_lost' || reason === 'error'
     if (q !== null && !this.streamEnded) {
       if (this._state === 'running' && !fast) {
+        const code = closeErrorCode(reason)
+        if (code !== null) this.emitter.emit({ type: 'error', code, retryable: true })
         this.tctx.interrupted = true
         await within(
           q.interrupt().then(

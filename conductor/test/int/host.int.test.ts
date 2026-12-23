@@ -50,6 +50,32 @@ describe('ConversationHost', { timeout: 120_000 }, () => {
     expect(next.result.content).toEqual([{ type: 'text', text: 'Next.' }])
   })
 
+  // Found by e2e (Task 28b): a close under a running turn interrupts it, and
+  // an interrupted turn's result carries no error, so Core stored the cut
+  // turn as complete. The close names why, before the result.
+  for (const [reason, code] of [
+    ['shutdown', 'conductor_restarted'],
+    ['maintenance', 'maintenance'],
+  ] as const) {
+    it(`a ${reason} close under a running turn sends error ${code}, then its turn_result`, async () => {
+      const { rig } = await setup({ c: [{ tool_uses: [REMEMBER] }, { text: 'Never sent.' }] })
+      const h = rig.host(specFor({ root: newId(), session: newId() }))
+      await h.open()
+      rig.rpc.hold()
+      const turnId = rig.send(h, 'Remember kites [[fake:c]]')
+      await until(() => rig.rpc.calls.length === 1, 60_000, 'the remember call')
+      const closed = h.close(reason)
+      const result = await rig.resultOf(turnId)
+      rig.rpc.release()
+      await closed
+      const evs = rig.eventsOf(turnId)
+      expect(evs.filter((e) => e.type === 'error')).toEqual([{ type: 'error', code, retryable: true }])
+      expect(types(evs).indexOf('error')).toBeLessThan(types(evs).indexOf('turn_result'))
+      expect(result.type).toBe('turn_result')
+      expect(h.state).toBe('closed')
+    })
+  }
+
   it('fresh host reports ready, then ready with sdk_session_id', async () => {
     const { fake, rig } = await setup({ s: [{ text: 'One.' }] })
     const spec = specFor({ root: newId(), session: newId() })

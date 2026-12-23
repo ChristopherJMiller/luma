@@ -2006,6 +2006,7 @@ The task order is **layered** *(Chris)*. Tasks are grouped into five stages, and
     - A turn with no main-loop entry sends `sdk_uuid: ""`, and Core looks further back for the fork point.
   - **Errors:**
     - The error is sent at the result, at most one per turn, and none for an interrupted turn. It is built from `is_error` or the subtype, `api_error_status`, the result text and `sdkError`.
+    - **Found by e2e (Task 28b), fixed 2026-12-23: a close under a running turn.** `close('shutdown')` (SIGTERM) and `close('maintenance')` interrupt the running turn so the CLI exits cleanly and writes its cost-state, and an interrupted turn's result carries no error. Core therefore stored the cut turn as a complete, empty answer, and the PWA showed no error: the later `host.state{closed}` found no turn to fail. Now the close first sends `error{conductor_restarted}` (shutdown) or `error{maintenance}`, retryable, and the turn still ends on its `turn_result` (C2: a link error marks the message, the result ends the turn). Idle and evicted closes never meet a running host; `deleted`, `link_lost` and Core's own `error` close owe the client nothing from the conductor (`closeErrorCode`).
     - `mapError` applies these rules in order:
       1. the binding text;
       2. 429 or `rate_limit`;
