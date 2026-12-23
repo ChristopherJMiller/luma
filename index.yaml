@@ -1,2 +1,18 @@
 apiVersion: v1
-entries: {}
+entries:
+  luma:
+  - apiVersion: v2
+    appVersion: 0.1.0-rc.1
+    created: "2026-12-23T02:52:19.053763604Z"
+    description: Luma, a household agent platform powered by Claude, in one chart.
+    digest: 052e2c213bbb3628b4001d997c99f36cd2e8810c15e20fc702bf9684fd1d9243
+    home: https://github.com/ChristopherJMiller/luma
+    kubeVersion: '>=1.33.0-0'
+    name: luma
+    sources:
+    - https://github.com/ChristopherJMiller/luma
+    type: application
+    urls:
+    - https://github.com/ChristopherJMiller/luma/releases/download/v0.1.0-rc.1/luma-0.1.0-rc.1.tgz
+    version: 0.1.0-rc.1
+generated: "2026-12-23T02:52:19.052384764Z"
